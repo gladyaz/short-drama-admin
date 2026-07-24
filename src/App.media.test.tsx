@@ -11,6 +11,7 @@ import App from './App';
 import {
   ADMIN_EMAIL,
   ADMIN_MEDIA_DRAFT_ID,
+  ADMIN_MEDIA_FAILED_ID,
   ADMIN_MEDIA_READY_ID,
   ADMIN_MEDIA_UNKNOWN_ID,
   ADMIN_PASSWORD,
@@ -225,6 +226,32 @@ describe('Episode/media management (11C-A5)', () => {
     // paragraph below also mentions the lowercase state name inline, so a
     // case-insensitive match would ambiguously match both.
     expect(await within(panel).findByText('Draft')).toBeInTheDocument();
+    expect(
+      within(panel).queryByRole('button', { name: /^publish$/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(panel).queryByRole('button', { name: /^unpublish$/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(panel).getByText(/no real transition is available/i),
+    ).toBeInTheDocument();
+  });
+
+  it('shows the Failed lifecycle badge and offers no real transition for a failed record', async () => {
+    await loginAndOpenMedia();
+    await screen.findByRole('heading', { name: /episodes \/ media/i });
+
+    const panel = screen.getByRole('region', { name: /manage media by id/i });
+    fireEvent.change(within(panel).getByLabelText(/media id/i), {
+      target: { value: ADMIN_MEDIA_FAILED_ID },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: /look up/i }));
+
+    // Exact, case-sensitive "Failed" (the lifecycle badge) — the explanatory
+    // paragraph below also mentions the lowercase state name inline, so a
+    // case-insensitive match would ambiguously match both, mirroring the
+    // draft-record test above.
+    expect(await within(panel).findByText('Failed')).toBeInTheDocument();
     expect(
       within(panel).queryByRole('button', { name: /^publish$/i }),
     ).not.toBeInTheDocument();

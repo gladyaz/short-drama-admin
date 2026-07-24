@@ -105,6 +105,93 @@ describe('EpisodeUploadForm (11C-A6)', () => {
     });
   });
 
+  describe('metadata field validation', () => {
+    const requiredFieldCases: Array<{
+      fieldLabel: RegExp;
+      expectedError: RegExp;
+    }> = [
+      { fieldLabel: /series id/i, expectedError: /series id is required/i },
+      { fieldLabel: /^title$/i, expectedError: /title is required/i },
+      {
+        fieldLabel: /channel name/i,
+        expectedError: /channel name is required/i,
+      },
+      { fieldLabel: /caption/i, expectedError: /caption is required/i },
+      { fieldLabel: /category/i, expectedError: /category is required/i },
+      {
+        fieldLabel: /source language/i,
+        expectedError: /source language is required/i,
+      },
+    ];
+
+    it.each(requiredFieldCases)(
+      'blocks submission and shows an inline error when $fieldLabel is left blank, issuing no network request',
+      ({ fieldLabel, expectedError }) => {
+        const fetchSpy = vi.spyOn(globalThis, 'fetch');
+        render(<EpisodeUploadForm onClose={() => {}} />);
+        selectValidFile();
+        fillRequiredMetadata();
+        fireEvent.change(screen.getByLabelText(fieldLabel), {
+          target: { value: '' },
+        });
+
+        fireEvent.click(
+          screen.getByRole('button', { name: /create draft & start upload/i }),
+        );
+
+        expect(screen.getByRole('alert')).toHaveTextContent(expectedError);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects an episode number below 1 with a clear inline error and issues no network request', () => {
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      render(<EpisodeUploadForm onClose={() => {}} />);
+      selectValidFile();
+      fillRequiredMetadata();
+      fireEvent.change(screen.getByLabelText(/episode number/i), {
+        target: { value: '0' },
+      });
+
+      fireEvent.click(
+        screen.getByRole('button', { name: /create draft & start upload/i }),
+      );
+
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        /episode number must be a positive whole number/i,
+      );
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('recovers once the missing field is filled in, then proceeds to draft-create', async () => {
+      render(<EpisodeUploadForm onClose={() => {}} />);
+      selectValidFile();
+      fillRequiredMetadata();
+      fireEvent.change(screen.getByLabelText(/^title$/i), {
+        target: { value: '' },
+      });
+      fireEvent.click(
+        screen.getByRole('button', { name: /create draft & start upload/i }),
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(/title is required/i);
+
+      fireEvent.change(screen.getByLabelText(/^title$/i), {
+        target: { value: 'A New Episode' },
+      });
+      fireEvent.click(
+        screen.getByRole('button', { name: /create draft & start upload/i }),
+      );
+
+      await waitFor(() =>
+        expect(
+          screen.getByText(
+            /draft created and the simulated byte transfer finished/i,
+          ),
+        ).toBeInTheDocument(),
+      );
+    });
+  });
+
   describe('draft-create (real POST /admin/media)', () => {
     it('calls the real POST /admin/media with the submitted metadata and consumes the returned presigned URL', async () => {
       let capturedBody: Record<string, unknown> | undefined;
