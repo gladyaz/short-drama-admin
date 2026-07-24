@@ -1,0 +1,60 @@
+@import 'tailwindcss';
+
+/*
+ * "Red Panda" design tokens, ported from the mobile app's
+ * `src/constants/theme.ts` (Palette / Radius / font family). The admin
+ * dashboard is dark-only by design intent, matching the mobile source — there
+ * is no light-theme variant.
+ *
+ * In Tailwind v4 each `--color-*` token generates matching utilities
+ * (e.g. `--color-primary` -> `bg-primary` / `text-primary` / `border-primary`),
+ * each `--radius-*` token generates `rounded-*`, and `--font-sans` backs the
+ * default `font-sans` family.
+ */
+@theme {
+  --color-background: #0d0d0f;
+  --color-background-elevated: #101013;
+  --color-surface: #18181b;
+  --color-surface-muted: #1c1c1f;
+  --color-border: #2a2a2e;
+
+  --color-primary: #ff7a1a;
+  --color-primary-hover: #ff9a4d;
+  --color-brand-red: #e23b3b;
+
+  --color-text: #ffffff;
+  --color-text-secondary: #a1a1aa;
+  --color-text-muted: #71717a;
+
+  --color-error: #ef4444;
+  --color-success: #22c55e;
+  --color-warning: #eab308;
+
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+  --radius-pill: 999px;
+
+  --font-sans:
+    'Plus Jakarta Sans', ui-sans-serif, system-ui, -apple-system,
+    'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+}
+
+/* Dark-only: the Red Panda background is applied globally at the document
+ * level so every route paints on the same base before any component renders. */
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-background);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
