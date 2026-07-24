@@ -1,28 +1,28 @@
-/**
- * New-episode upload draft creation — INTENTIONALLY NOT WIRED YET (11C-A5).
- *
- * Unlike series-CRUD or metadata `PATCH`, `POST /admin/media` DOES exist on
- * the real backend (it creates a `draft` media row plus a presigned upload
- * URL — see `short-drama-backend/src/media/admin-media.controller.ts` and
- * `create-media-upload.dto.ts`). This work unit (11C-A5) deliberately does
- * NOT call it: file selection, request-body assembly, and the mock upload
- * adapter (progress/retry/cancel) that would follow a real
- * `POST /admin/media` response are explicitly scoped to 11C-A6 (see
- * `TASK_QUEUE.md`). `EpisodeUploadForm`
- * (`src/components/media/EpisodeUploadForm.tsx`) renders the metadata fields
- * `CreateMediaUploadDto` would collect, badged accordingly, and wires its
- * submit to the seam below purely so 11C-A6 has an obvious, already-typed
- * seam to replace.
- *
- * `createMediaUploadDraft` deliberately:
- *   - never calls `apiFetch` / issues any network request, and
- *   - never resolves successfully (it always rejects with
- *     {@link MediaUploadNotWiredError}),
- * so the UI can never fabricate a "draft created" / "upload started" success
- * state ahead of 11C-A6.
- */
+import { apiFetch } from './client';
+import type { CreateMediaUploadResponseDto } from './types';
 
-export interface MediaUploadFormInput {
+/**
+ * New-episode draft creation — REAL as of 11C-A6.
+ *
+ * `POST /admin/media` DOES exist on the real backend (see
+ * `short-drama-backend/src/media/admin-media.controller.ts` and
+ * `create-media-upload.dto.ts`): it creates a `draft` media row plus a
+ * short-lived presigned upload URL, and requires both a valid access token
+ * and the `admin` role (`JwtAuthGuard` + `AdminGuard`) — `apiFetch` attaches
+ * the bearer token automatically.
+ *
+ * This function is scoped to draft-create ONLY. It does not perform the
+ * byte transfer itself — that is handled separately by an
+ * {@link import('../upload/upload-adapter').UploadAdapter} (a
+ * `MockUploadAdapter` in this credential-free slice, since there is no real
+ * R2 bucket behind the presigned URL yet — see
+ * `src/lib/upload/upload-adapter.ts`) — and it never calls
+ * `POST /admin/media/:id/complete-upload` or `.../publish`: with no real
+ * object ever landing at the presigned key, a real `complete-upload` call
+ * would legitimately fail (`MEDIA_FILE_NOT_FOUND`), so this client
+ * deliberately does not paper over that by calling it anyway.
+ */
+export interface CreateMediaUploadInput {
   seriesId: string;
   title: string;
   episodeNumber: number;
@@ -31,23 +31,19 @@ export interface MediaUploadFormInput {
   category: string;
   sourceLanguage: string;
   hasEmbeddedIndonesianSubtitle: boolean;
-  contentType: string;
+  durationSeconds?: number;
+  width?: number;
+  height?: number;
+  /** Passed through to the presigned PUT URL's `Content-Type`, if provided. */
+  contentType?: string;
 }
 
-export class MediaUploadNotWiredError extends Error {
-  constructor() {
-    super(
-      'File selection and the real draft-create call land in 11C-A6 — nothing was uploaded.',
-    );
-    this.name = 'MediaUploadNotWiredError';
-    Object.setPrototypeOf(this, MediaUploadNotWiredError.prototype);
-  }
-}
-
-/** Seam for the future 11C-A6 wiring of the real `POST /admin/media` call. */
-export function createMediaUploadDraft(
-  input: MediaUploadFormInput,
-): Promise<never> {
-  void input;
-  return Promise.reject(new MediaUploadNotWiredError());
+/** `POST /admin/media` — creates a `draft` media row and a presigned upload URL. */
+export function createMediaUpload(
+  input: CreateMediaUploadInput,
+): Promise<CreateMediaUploadResponseDto> {
+  return apiFetch<CreateMediaUploadResponseDto>('/admin/media', {
+    method: 'POST',
+    json: input,
+  });
 }

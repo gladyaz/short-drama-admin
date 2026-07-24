@@ -1,5 +1,19 @@
-import { useState, type FormEvent } from 'react';
-import { createMediaUploadDraft } from '../../lib/api';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  ApiError,
+  createMediaUpload,
+  type AdminMediaDto,
+  type PresignedUploadDto,
+} from '../../lib/api';
+import {
+  formatFileSize,
+  validateUploadFile,
+} from '../../lib/media/file-validation';
+import {
+  MockUploadAdapter,
+  UploadCancelledError,
+  type UploadAdapter,
+} from '../../lib/upload/upload-adapter';
 import { ContractOnlyBadge } from '../ContractOnlyBadge';
 
 export interface EpisodeUploadFormValues {
@@ -24,36 +38,101 @@ const EMPTY_VALUES: EpisodeUploadFormValues = {
   hasEmbeddedIndonesianSubtitle: true,
 };
 
-const CONTRACT_DETAIL =
-  'File selection, the real POST /admin/media draft-create call, and the mock upload adapter all land in 11C-A6. Nothing here uploads or creates anything yet.';
+const SIMULATED_UPLOAD_DETAIL =
+  'POST /admin/media (draft-create) is real and admin-guarded. The byte transfer to the presigned URL it returns is performed by a mock adapter — no real bytes are ever sent to the backend or to any object storage in this environment. Real storage integration (R2) is required before a draft can progress past the draft lifecycle state.';
 
-const NOT_AVAILABLE_NOTICE =
-  'Not available yet — file selection and the real upload flow land in 11C-A6. Nothing was uploaded or created.';
+const SELECT_FILE_MESSAGE = 'Select an MP4 file to upload.';
+
+/**
+ * Once a draft has been created, the byte transfer never claims the media is
+ * `ready`, `published`, or otherwise live — only that the (real) draft
+ * record exists and the (simulated) transfer finished or not. Deliberately
+ * avoids the words "ready"/"published"/"live" entirely so no automated or
+ * manual reading of this copy could be mistaken for a real state change.
+ */
+function successMessage(media: AdminMediaDto): string {
+  return `Draft created and the simulated byte transfer finished. Lifecycle state remains "${media.lifecycleState}" — no real bytes were sent to any server or object storage, and nothing here calls complete-upload or publish.`;
+}
+
+type UploadPhase =
+  | 'idle'
+  | 'creating-draft'
+  | 'uploading'
+  | 'succeeded'
+  | 'cancelled'
+  | 'failed';
 
 interface EpisodeUploadFormProps {
   onClose: () => void;
+  /**
+   * Injectable for tests, and the seam a future real presigned-PUT adapter
+   * (11B-3-real) would replace. Defaults to a fresh {@link MockUploadAdapter}.
+   */
+  uploadAdapter?: UploadAdapter;
+}
+
+function validateMetadataValues(
+  values: EpisodeUploadFormValues,
+): string | null {
+  if (values.seriesId.trim().length === 0) {
+    return 'Series ID is required.';
+  }
+  if (values.title.trim().length === 0) {
+    return 'Title is required.';
+  }
+  const episodeNumber = Number(values.episodeNumber);
+  if (!Number.isInteger(episodeNumber) || episodeNumber < 1) {
+    return 'Episode number must be a positive whole number.';
+  }
+  if (values.channelName.trim().length === 0) {
+    return 'Channel name is required.';
+  }
+  if (values.caption.trim().length === 0) {
+    return 'Caption is required.';
+  }
+  if (values.category.trim().length === 0) {
+    return 'Category is required.';
+  }
+  if (values.sourceLanguage.trim().length === 0) {
+    return 'Source language is required.';
+  }
+  return null;
 }
 
 /**
- * New-episode upload form UI — CONTRACT-ONLY for this work unit (11C-A5).
+ * New-episode upload form (11C-A6).
  *
- * Unlike the Series create/edit form (no backend endpoint at all) or the
- * episode metadata form (no `PATCH`), `POST /admin/media` DOES exist on the
- * backend. This form intentionally does not call it yet: it exists here only
- * to show the metadata fields a real upload would collect (mirroring
- * `CreateMediaUploadDto` — see `short-drama-backend/src/media/dto/
- * create-media-upload.dto.ts`) plus a placeholder for file selection. The
- * real draft-create call, file picker, extension/size validation, and the
- * mock upload adapter (progress/retry/cancel) are explicitly scoped to
- * 11C-A6. The submit control is disabled, and the handler is defensively
- * wired to the contract-only `createMediaUploadDraft` seam
- * (`src/lib/api/media-upload.ts`), which never issues a network request and
- * always rejects — so even a direct/programmatic submission can only ever
- * show a "not available" notice, never a fabricated success.
+ * REAL: draft-create (`POST /admin/media`, via `createMediaUpload`) — a
+ * genuine admin-guarded backend call that creates a genuine `draft` media
+ * row and a genuine presigned upload URL.
+ *
+ * SIMULATED (badged): the byte transfer to that presigned URL, performed by
+ * a `MockUploadAdapter` (`src/lib/upload/upload-adapter.ts`) with
+ * progress/cancel/retry. No real bytes are ever sent anywhere, and this
+ * form never calls `complete-upload` or `publish` — a real `complete-upload`
+ * would legitimately fail with no object ever having landed at the
+ * presigned key, so this deliberately does not paper over that.
  */
-export function EpisodeUploadForm({ onClose }: EpisodeUploadFormProps) {
+export function EpisodeUploadForm({
+  onClose,
+  uploadAdapter,
+}: EpisodeUploadFormProps) {
+  const adapterRef = useRef<UploadAdapter>(
+    uploadAdapter ?? new MockUploadAdapter(),
+  );
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   const [values, setValues] = useState<EpisodeUploadFormValues>(EMPTY_VALUES);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const [metadataError, setMetadataError] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  const [phase, setPhase] = useState<UploadPhase>('idle');
+  const [progress, setProgress] = useState(0);
+  const [draftMedia, setDraftMedia] = useState<AdminMediaDto | null>(null);
+  const [presignedUpload, setPresignedUpload] =
+    useState<PresignedUploadDto | null>(null);
 
   function handleChange<K extends keyof EpisodeUploadFormValues>(
     field: K,
@@ -62,219 +141,424 @@ export function EpisodeUploadForm({ onClose }: EpisodeUploadFormProps) {
     setValues((current) => ({ ...current, [field]: value }));
   }
 
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>): void {
+    const selected = event.target.files?.[0] ?? null;
+    if (!selected) {
+      setFile(null);
+      setFileError(null);
+      return;
+    }
+    const result = validateUploadFile(selected);
+    if (!result.valid) {
+      setFile(null);
+      setFileError(result.reason ?? 'Invalid file.');
+      // Reset the native input so re-selecting the same rejected file still fires onChange.
+      event.target.value = '';
+      return;
+    }
+    setFile(selected);
+    setFileError(null);
+  }
+
+  async function runUpload(url: string, uploadFile: File): Promise<void> {
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setPhase('uploading');
+    setProgress(0);
+    try {
+      await adapterRef.current.upload({
+        url,
+        file: uploadFile,
+        signal: controller.signal,
+        onProgress: (event) => setProgress(event.percent),
+      });
+      setPhase('succeeded');
+    } catch (error) {
+      if (error instanceof UploadCancelledError) {
+        setPhase('cancelled');
+      } else {
+        setPhase('failed');
+      }
+    } finally {
+      abortControllerRef.current = null;
+    }
+  }
+
   async function handleSubmit(
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    setNotice(null);
+    setDraftError(null);
+    setMetadataError(null);
+
+    if (!file) {
+      setFileError((current) => current ?? SELECT_FILE_MESSAGE);
+      return;
+    }
+    const fileValidation = validateUploadFile(file);
+    if (!fileValidation.valid) {
+      setFileError(fileValidation.reason ?? 'Invalid file.');
+      return;
+    }
+    const metadataIssue = validateMetadataValues(values);
+    if (metadataIssue) {
+      setMetadataError(metadataIssue);
+      return;
+    }
+
+    setPhase('creating-draft');
     try {
-      await createMediaUploadDraft({
-        seriesId: values.seriesId,
-        title: values.title,
-        episodeNumber: Number(values.episodeNumber) || 0,
-        channelName: values.channelName,
-        caption: values.caption,
-        category: values.category,
-        sourceLanguage: values.sourceLanguage,
+      const response = await createMediaUpload({
+        seriesId: values.seriesId.trim(),
+        title: values.title.trim(),
+        episodeNumber: Number(values.episodeNumber),
+        channelName: values.channelName.trim(),
+        caption: values.caption.trim(),
+        category: values.category.trim(),
+        sourceLanguage: values.sourceLanguage.trim(),
         hasEmbeddedIndonesianSubtitle: values.hasEmbeddedIndonesianSubtitle,
-        contentType: 'video/mp4',
+        contentType: file.type || 'video/mp4',
       });
-      // Unreachable today: the contract-only seam above always rejects, so
-      // this branch can never render a fabricated success message.
-    } catch {
-      setNotice(NOT_AVAILABLE_NOTICE);
+      setDraftMedia(response.media);
+      setPresignedUpload(response.upload);
+      await runUpload(response.upload.url, file);
+    } catch (error) {
+      setPhase('idle');
+      setDraftError(
+        error instanceof ApiError
+          ? error.message
+          : 'Could not create the draft media record. Try again.',
+      );
     }
   }
+
+  function handleCancelUpload(): void {
+    abortControllerRef.current?.abort();
+  }
+
+  async function handleRetry(): Promise<void> {
+    if (!presignedUpload || !file) {
+      return;
+    }
+    await runUpload(presignedUpload.url, file);
+  }
+
+  const isCreatingDraft = phase === 'creating-draft';
 
   return (
     <div className="rounded-lg border border-border bg-surface p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-text">New episode</h2>
         <ContractOnlyBadge
-          label="Upload lands in 11C-A6"
-          detail={CONTRACT_DETAIL}
+          label="Byte upload is simulated"
+          detail={SIMULATED_UPLOAD_DETAIL}
         />
       </div>
 
       <p className="mb-4 text-sm text-text-secondary">
-        This mirrors the fields a real upload (
-        <code className="text-text">POST /admin/media</code>) would collect.
-        File selection and the mock upload adapter are not wired yet —
-        submitting will not create or upload anything.
+        Creating a draft calls the real{' '}
+        <code className="text-text">POST /admin/media</code>. The byte upload to
+        the presigned URL it returns is simulated by a mock adapter — no real
+        bytes are ever sent to the backend or to object storage in this
+        environment.
       </p>
 
-      <div
-        aria-hidden="true"
-        className="mb-4 flex flex-col items-center justify-center gap-1 rounded-md border border-dashed border-border bg-background px-4 py-8 text-center text-sm text-text-muted"
-      >
-        <span>File selection coming in 11C-A6</span>
-        <span className="text-xs">
-          (MP4 picker, extension + size validation, mock upload adapter)
-        </span>
-      </div>
-
-      <form
-        onSubmit={(event) => void handleSubmit(event)}
-        className="flex flex-col gap-4"
-        noValidate
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
+      {draftMedia === null ? (
+        <form
+          onSubmit={(event) => void handleSubmit(event)}
+          className="flex flex-col gap-4"
+          noValidate
+        >
           <div className="flex flex-col gap-1.5">
             <label
-              htmlFor="upload-series-id"
+              htmlFor="upload-file"
               className="text-sm font-medium text-text"
             >
-              Series ID
+              Video file (MP4)
             </label>
             <input
-              id="upload-series-id"
-              value={values.seriesId}
-              onChange={(event) => handleChange('seriesId', event.target.value)}
+              id="upload-file"
+              type="file"
+              accept="video/mp4,.mp4"
+              onChange={handleFileChange}
+              disabled={isCreatingDraft}
+              className="text-sm text-text file:mr-3 file:rounded-md file:border file:border-border file:bg-background file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-text hover:file:bg-surface-muted"
+            />
+            {file ? (
+              <p className="text-xs text-text-muted">
+                {file.name} ({formatFileSize(file.size)})
+              </p>
+            ) : null}
+            {fileError ? (
+              <p role="alert" className="text-sm text-error">
+                {fileError}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="upload-series-id"
+                className="text-sm font-medium text-text"
+              >
+                Series ID
+              </label>
+              <input
+                id="upload-series-id"
+                value={values.seriesId}
+                onChange={(event) =>
+                  handleChange('seriesId', event.target.value)
+                }
+                disabled={isCreatingDraft}
+                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="upload-episode-number"
+                className="text-sm font-medium text-text"
+              >
+                Episode number
+              </label>
+              <input
+                id="upload-episode-number"
+                type="number"
+                min={1}
+                value={values.episodeNumber}
+                onChange={(event) =>
+                  handleChange('episodeNumber', event.target.value)
+                }
+                disabled={isCreatingDraft}
+                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="upload-title"
+              className="text-sm font-medium text-text"
+            >
+              Title
+            </label>
+            <input
+              id="upload-title"
+              value={values.title}
+              onChange={(event) => handleChange('title', event.target.value)}
+              disabled={isCreatingDraft}
+              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="upload-channel"
+                className="text-sm font-medium text-text"
+              >
+                Channel name
+              </label>
+              <input
+                id="upload-channel"
+                value={values.channelName}
+                onChange={(event) =>
+                  handleChange('channelName', event.target.value)
+                }
+                disabled={isCreatingDraft}
+                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label
+                htmlFor="upload-category"
+                className="text-sm font-medium text-text"
+              >
+                Category
+              </label>
+              <input
+                id="upload-category"
+                value={values.category}
+                onChange={(event) =>
+                  handleChange('category', event.target.value)
+                }
+                disabled={isCreatingDraft}
+                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="upload-caption"
+              className="text-sm font-medium text-text"
+            >
+              Caption
+            </label>
+            <textarea
+              id="upload-caption"
+              value={values.caption}
+              onChange={(event) => handleChange('caption', event.target.value)}
+              rows={3}
+              disabled={isCreatingDraft}
               className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
 
           <div className="flex flex-col gap-1.5">
             <label
-              htmlFor="upload-episode-number"
+              htmlFor="upload-source-language"
               className="text-sm font-medium text-text"
             >
-              Episode number
+              Source language
             </label>
             <input
-              id="upload-episode-number"
-              type="number"
-              min={1}
-              value={values.episodeNumber}
+              id="upload-source-language"
+              value={values.sourceLanguage}
               onChange={(event) =>
-                handleChange('episodeNumber', event.target.value)
+                handleChange('sourceLanguage', event.target.value)
               }
+              disabled={isCreatingDraft}
               className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
-        </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="upload-title"
-            className="text-sm font-medium text-text"
-          >
-            Title
-          </label>
-          <input
-            id="upload-title"
-            value={values.title}
-            onChange={(event) => handleChange('title', event.target.value)}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
-          />
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="upload-channel"
-              className="text-sm font-medium text-text"
-            >
-              Channel name
-            </label>
+          <label className="flex items-center gap-2 text-sm text-text">
             <input
-              id="upload-channel"
-              value={values.channelName}
+              type="checkbox"
+              checked={values.hasEmbeddedIndonesianSubtitle}
               onChange={(event) =>
-                handleChange('channelName', event.target.value)
+                handleChange(
+                  'hasEmbeddedIndonesianSubtitle',
+                  event.target.checked,
+                )
               }
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              disabled={isCreatingDraft}
+              className="h-4 w-4 rounded border-border"
             />
-          </div>
+            Has embedded Indonesian subtitle
+          </label>
 
-          <div className="flex flex-col gap-1.5">
-            <label
-              htmlFor="upload-category"
-              className="text-sm font-medium text-text"
+          {metadataError ? (
+            <p role="alert" className="text-sm text-error">
+              {metadataError}
+            </p>
+          ) : null}
+          {draftError ? (
+            <p role="alert" className="text-sm text-error">
+              {draftError}
+            </p>
+          ) : null}
+
+          <div className="flex items-center gap-3">
+            <button
+              type="submit"
+              disabled={isCreatingDraft}
+              className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Category
-            </label>
-            <input
-              id="upload-category"
-              value={values.category}
-              onChange={(event) => handleChange('category', event.target.value)}
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
-            />
+              {isCreatingDraft
+                ? 'Creating draft…'
+                : 'Create draft & start upload'}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
+            >
+              Cancel
+            </button>
           </div>
-        </div>
+        </form>
+      ) : (
+        <div className="flex flex-col gap-4">
+          <dl className="grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+            <div>
+              <dt className="text-text-muted">Draft media ID</dt>
+              <dd className="break-all text-text">{draftMedia.id}</dd>
+            </div>
+            <div>
+              <dt className="text-text-muted">Lifecycle state</dt>
+              <dd className="text-text">{draftMedia.lifecycleState}</dd>
+            </div>
+          </dl>
 
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="upload-caption"
-            className="text-sm font-medium text-text"
-          >
-            Caption
-          </label>
-          <textarea
-            id="upload-caption"
-            value={values.caption}
-            onChange={(event) => handleChange('caption', event.target.value)}
-            rows={3}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
-          />
-        </div>
+          {phase === 'uploading' ? (
+            <div className="flex flex-col gap-2">
+              <div
+                role="progressbar"
+                aria-valuenow={progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Simulated upload progress"
+                className="h-2 w-full overflow-hidden rounded-full bg-background"
+              >
+                <div
+                  className="h-full bg-primary transition-all"
+                  style={{ width: `${progress}%` }}
+                />
+              </div>
+              <p className="text-sm text-text-secondary">
+                Uploading (simulated)… {progress}%
+              </p>
+              <button
+                type="button"
+                onClick={handleCancelUpload}
+                className="self-start rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
+              >
+                Cancel upload
+              </button>
+            </div>
+          ) : null}
 
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="upload-source-language"
-            className="text-sm font-medium text-text"
-          >
-            Source language
-          </label>
-          <input
-            id="upload-source-language"
-            value={values.sourceLanguage}
-            onChange={(event) =>
-              handleChange('sourceLanguage', event.target.value)
-            }
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
-          />
-        </div>
+          {phase === 'succeeded' ? (
+            <p role="status" className="text-sm text-text">
+              {successMessage(draftMedia)}
+            </p>
+          ) : null}
 
-        <label className="flex items-center gap-2 text-sm text-text">
-          <input
-            type="checkbox"
-            checked={values.hasEmbeddedIndonesianSubtitle}
-            onChange={(event) =>
-              handleChange(
-                'hasEmbeddedIndonesianSubtitle',
-                event.target.checked,
-              )
-            }
-            className="h-4 w-4 rounded border-border"
-          />
-          Has embedded Indonesian subtitle
-        </label>
+          {phase === 'cancelled' ? (
+            <div className="flex flex-col gap-2">
+              <p role="status" className="text-sm text-warning">
+                Upload cancelled — no bytes were transferred. The draft record
+                above still exists but has no simulated upload recorded against
+                it.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleRetry()}
+                className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover"
+              >
+                Retry upload
+              </button>
+            </div>
+          ) : null}
 
-        {notice ? (
-          <p role="status" className="text-sm text-warning">
-            {notice}
-          </p>
-        ) : null}
+          {phase === 'failed' ? (
+            <div className="flex flex-col gap-2">
+              <p role="alert" className="text-sm text-error">
+                Simulated upload failed — no bytes were transferred.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleRetry()}
+                className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover"
+              >
+                Retry upload
+              </button>
+            </div>
+          ) : null}
 
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled
-            title={CONTRACT_DETAIL}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            Create draft &amp; start upload
-          </button>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
+            className="self-start rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
           >
-            Cancel
+            Close
           </button>
         </div>
-      </form>
+      )}
     </div>
   );
 }

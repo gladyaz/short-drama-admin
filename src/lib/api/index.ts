@@ -17,11 +17,8 @@ export {
   updateMediaMetadata,
 } from './media-metadata';
 export type { MediaMetadataFormInput } from './media-metadata';
-export {
-  createMediaUploadDraft,
-  MediaUploadNotWiredError,
-} from './media-upload';
-export type { MediaUploadFormInput } from './media-upload';
+export { createMediaUpload } from './media-upload';
+export type { CreateMediaUploadInput } from './media-upload';
 export { fetchVideoFeed } from './videos';
 export { ApiError, isApiErrorBody } from './errors';
 export type { ApiErrorBody } from './errors';

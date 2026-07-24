@@ -5,6 +5,7 @@ import type {
   AdminRoleStatusDto,
   ApiErrorBody,
   AuthResponseDto,
+  CreateMediaUploadResponseDto,
   VideoResponseDto,
 } from '../lib/api';
 
@@ -297,7 +298,72 @@ function transitionedAdminMediaDto(
   });
 }
 
+/* ---------------------------------------------------------------------------
+ * Create media upload (`POST /admin/media`) — the real, admin-guarded
+ * draft-create call used by the "New episode" upload flow (11C-A6). Returns
+ * a synthesized `draft` `AdminMediaDto` (echoing the submitted metadata,
+ * matching how the real backend's `AdminMediaService.createUpload` behaves)
+ * plus a fixed, obviously-fake presigned URL — nothing ever actually PUTs
+ * bytes there; the byte transfer is always the mock adapter
+ * (`src/lib/upload/upload-adapter.ts`).
+ * ------------------------------------------------------------------------- */
+
+export const CREATED_DRAFT_MEDIA_ID = 'media-created-draft-1';
+export const MOCK_PRESIGNED_UPLOAD_URL =
+  'https://mock-presigned.example.test/put/media-created-draft-1';
+export const MOCK_PRESIGNED_UPLOAD_KEY =
+  'media/media-created-draft-1/source.mp4';
+
+interface CreateMediaUploadRequestBody {
+  seriesId?: string;
+  title?: string;
+  episodeNumber?: number;
+  channelName?: string;
+  caption?: string;
+  category?: string;
+  sourceLanguage?: string;
+  hasEmbeddedIndonesianSubtitle?: boolean;
+  contentType?: string;
+}
+
+function createMediaUploadResponse(
+  body: CreateMediaUploadRequestBody,
+): CreateMediaUploadResponseDto {
+  return {
+    media: adminMediaFixture({
+      id: CREATED_DRAFT_MEDIA_ID,
+      lifecycleState: 'draft',
+      seriesId: body.seriesId ?? SERIES_ALPHA_ID,
+      title: body.title ?? 'Untitled draft',
+      episodeNumber: body.episodeNumber ?? 1,
+      channelName: body.channelName ?? 'Test Channel',
+      caption: body.caption ?? 'Test caption',
+      category: body.category ?? 'Romance',
+      sourceLanguage: body.sourceLanguage ?? 'id',
+      hasEmbeddedIndonesianSubtitle: body.hasEmbeddedIndonesianSubtitle ?? true,
+      objectStorageKey: MOCK_PRESIGNED_UPLOAD_KEY,
+      objectStorageVariant: 'source',
+    }),
+    upload: {
+      url: MOCK_PRESIGNED_UPLOAD_URL,
+      key: MOCK_PRESIGNED_UPLOAD_KEY,
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+    },
+  };
+}
+
 export const handlers: RequestHandler[] = [
+  http.post('*/admin/media', async ({ request }) => {
+    const authError = adminMediaAuthError(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const body = (await request.json()) as CreateMediaUploadRequestBody;
+    return HttpResponse.json(createMediaUploadResponse(body), {
+      status: 201,
+    });
+  }),
+
   http.post('*/auth/login', async ({ request }) => {
     const body = (await request.json()) as LoginRequestBody;
 

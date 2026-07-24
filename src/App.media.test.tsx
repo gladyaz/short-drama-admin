@@ -279,7 +279,7 @@ describe('Episode/media management (11C-A5)', () => {
     expect(screen.queryByText(/success/i)).not.toBeInTheDocument();
   });
 
-  it('opens the badged, contract-only "New episode" upload form without ever issuing a network request on submit', async () => {
+  it('opens the "New episode" upload form (real draft-create, simulated byte transfer) and blocks submission without a selected file', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     await loginAndOpenMedia();
     await screen.findByRole('heading', { name: /episodes \/ media/i });
@@ -289,13 +289,22 @@ describe('Episode/media management (11C-A5)', () => {
     expect(
       await screen.findByRole('heading', { name: /^new episode$/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/upload lands in 11c-a6/i)).toBeInTheDocument();
+    // The draft-create call is real; only the byte transfer is simulated —
+    // the badge reflects that honestly, not "not available yet".
+    expect(screen.getByText(/byte upload is simulated/i)).toBeInTheDocument();
 
     const callCountBeforeSubmit = fetchSpy.mock.calls.length;
     fireEvent.click(
       screen.getByRole('button', { name: /create draft & start upload/i }),
     );
 
+    // No file was selected, so client-side validation blocks submission
+    // before any network request is made — same "never fabricates success,
+    // never issues an unwarranted request" guarantee as before, now backed
+    // by real validation logic instead of a permanently-disabled button.
+    expect(
+      await screen.findByText(/select an mp4 file to upload/i),
+    ).toBeInTheDocument();
     expect(fetchSpy.mock.calls.length).toBe(callCountBeforeSubmit);
     expect(screen.queryByText(/success/i)).not.toBeInTheDocument();
   });
