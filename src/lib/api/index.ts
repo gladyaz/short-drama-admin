@@ -5,6 +5,13 @@ export {
 } from './client';
 export type { ApiRequestOptions } from './client';
 export { fetchWhoami, login, logout, refreshTokens } from './auth';
+export {
+  createSeries,
+  SeriesApiNotImplementedError,
+  updateSeries,
+} from './series';
+export type { SeriesFormInput } from './series';
+export { fetchVideoFeed } from './videos';
 export { ApiError, isApiErrorBody } from './errors';
 export type { ApiErrorBody } from './errors';
 export type {

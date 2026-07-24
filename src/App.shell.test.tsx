@@ -54,14 +54,15 @@ describe('authenticated dashboard shell', () => {
     ).toBeInTheDocument();
   });
 
-  it('navigates to the labeled Series and Media placeholder pages via the nav', async () => {
+  it('navigates to the Series page (real content, 11C-A4) and the labeled Media placeholder page via the nav', async () => {
     await loginAsAdmin();
 
     fireEvent.click(screen.getByRole('link', { name: /^series$/i }));
+    // Series (11C-A4) fetches the real feed via TanStack Query, so the
+    // heading only appears once that resolves — `findByRole` waits for it.
     expect(
       await screen.findByRole('heading', { name: /^series$/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/coming in 11c-a4/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('link', { name: /episodes \/ media/i }));
     expect(

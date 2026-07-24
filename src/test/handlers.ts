@@ -4,6 +4,7 @@ import type {
   AdminRoleStatusDto,
   ApiErrorBody,
   AuthResponseDto,
+  VideoResponseDto,
 } from '../lib/api';
 
 /**
@@ -109,6 +110,72 @@ function bearerTokenFrom(request: Request): string | null {
   return header.slice('Bearer '.length).trim();
 }
 
+/* ---------------------------------------------------------------------------
+ * Video feed (`GET /videos/feed`) — used by Series management (11C-A4). The
+ * fixture spans two `seriesId`s and two `category` values so tests can
+ * assert grouping, episode counts, and both search and category filtering.
+ * ------------------------------------------------------------------------- */
+
+export const SERIES_ALPHA_ID = 'series-alpha';
+export const SERIES_BETA_ID = 'series-beta';
+
+function videoFixture(
+  overrides: Partial<VideoResponseDto> &
+    Pick<
+      VideoResponseDto,
+      'id' | 'seriesId' | 'episodeNumber' | 'title' | 'category'
+    >,
+): VideoResponseDto {
+  return {
+    channelName: 'Test Channel',
+    caption: 'Test caption',
+    storageKey: 'videos/test.mp4',
+    playbackUrl: 'https://cdn.example.test/videos/test.mp4',
+    sourceLanguage: 'id',
+    hasEmbeddedIndonesianSubtitle: true,
+    likeCount: 0,
+    ...overrides,
+  };
+}
+
+export const VIDEO_FEED_FIXTURE: VideoResponseDto[] = [
+  videoFixture({
+    id: 'video-alpha-1',
+    seriesId: SERIES_ALPHA_ID,
+    episodeNumber: 1,
+    title: 'Alpha Beginnings',
+    category: 'Romance',
+  }),
+  videoFixture({
+    id: 'video-alpha-2',
+    seriesId: SERIES_ALPHA_ID,
+    episodeNumber: 2,
+    title: 'Alpha Rising',
+    category: 'Romance',
+  }),
+  videoFixture({
+    id: 'video-alpha-3',
+    seriesId: SERIES_ALPHA_ID,
+    episodeNumber: 3,
+    title: 'Alpha Finale',
+    category: 'Romance',
+  }),
+  videoFixture({
+    id: 'video-beta-1',
+    seriesId: SERIES_BETA_ID,
+    episodeNumber: 1,
+    title: 'Beta Origins',
+    category: 'Thriller',
+  }),
+  videoFixture({
+    id: 'video-beta-2',
+    seriesId: SERIES_BETA_ID,
+    episodeNumber: 2,
+    title: 'Beta Endgame',
+    category: 'Thriller',
+  }),
+];
+
 export const handlers: RequestHandler[] = [
   http.post('*/auth/login', async ({ request }) => {
     const body = (await request.json()) as LoginRequestBody;
@@ -149,5 +216,11 @@ export const handlers: RequestHandler[] = [
       return HttpResponse.json(adminRoleRequired(), { status: 403 });
     }
     return HttpResponse.json(invalidAccessToken(), { status: 401 });
+  }),
+
+  // Public, unguarded on the real backend (`VideosController.getFeed` has no
+  // `@UseGuards`) — responds the same regardless of the bearer token.
+  http.get('*/videos/feed', () => {
+    return HttpResponse.json(VIDEO_FEED_FIXTURE, { status: 200 });
   }),
 ];
