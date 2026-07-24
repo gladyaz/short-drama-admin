@@ -1,5 +1,10 @@
-export { apiFetch, setAccessTokenProvider } from './client';
+export {
+  apiFetch,
+  setAccessTokenProvider,
+  setUnauthorizedHandler,
+} from './client';
 export type { ApiRequestOptions } from './client';
+export { fetchWhoami, login, logout, refreshTokens } from './auth';
 export { ApiError, isApiErrorBody } from './errors';
 export type { ApiErrorBody } from './errors';
 export type {

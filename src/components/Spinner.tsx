@@ -11,6 +11,7 @@ export function Spinner({ label = 'Loading' }: SpinnerProps) {
     <div
       role="status"
       aria-live="polite"
+      aria-label={label}
       className="flex min-h-screen items-center justify-center bg-background"
     >
       <span className="h-8 w-8 animate-spin rounded-pill border-2 border-border border-t-primary" />
