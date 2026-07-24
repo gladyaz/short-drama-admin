@@ -5,7 +5,7 @@ import { useAuth } from '../context/AuthContext';
  * Protected home route. Renders inside `AppShell` (11C-A3), which already
  * supplies the header (signed-in admin email + logout) and primary nav, so
  * this page only owns its own content — a welcome message plus quick links
- * into the sections landing in 11C-A4/A5.
+ * into Series (11C-A4) and Episodes/Media (11C-A5), both real now.
  */
 export default function DashboardPage() {
   const { user } = useAuth();
@@ -27,7 +27,7 @@ export default function DashboardPage() {
         >
           <h2 className="text-base font-semibold text-text">Series</h2>
           <p className="mt-1 text-sm text-text-secondary">
-            Series management — coming in 11C-A4.
+            Browse series grouped from the published video feed.
           </p>
         </Link>
         <Link
@@ -38,7 +38,8 @@ export default function DashboardPage() {
             Episodes / Media
           </h2>
           <p className="mt-1 text-sm text-text-secondary">
-            Episode / media management — coming in 11C-A5.
+            Manage episode lifecycle: publish, unpublish, and look up media by
+            ID.
           </p>
         </Link>
       </div>

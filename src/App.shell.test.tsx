@@ -54,7 +54,7 @@ describe('authenticated dashboard shell', () => {
     ).toBeInTheDocument();
   });
 
-  it('navigates to the Series page (real content, 11C-A4) and the labeled Media placeholder page via the nav', async () => {
+  it('navigates to the Series page (real content, 11C-A4) and the Episodes/Media page (real content, 11C-A5) via the nav', async () => {
     await loginAsAdmin();
 
     fireEvent.click(screen.getByRole('link', { name: /^series$/i }));
@@ -65,10 +65,12 @@ describe('authenticated dashboard shell', () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('link', { name: /episodes \/ media/i }));
+    // Episodes/Media (11C-A5) also fetches the real feed via TanStack Query.
     expect(
       await screen.findByRole('heading', { name: /episodes \/ media/i }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/coming in 11c-a5/i)).toBeInTheDocument();
+    expect(screen.getByText('Alpha Beginnings')).toBeInTheDocument();
+    expect(screen.queryByText(/coming in 11c-a5/i)).not.toBeInTheDocument();
   });
 
   it('opens and closes the mobile sidebar drawer via the header toggle', async () => {

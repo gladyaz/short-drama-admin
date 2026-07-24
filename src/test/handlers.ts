@@ -1,6 +1,7 @@
 import { http, HttpResponse } from 'msw';
 import type { RequestHandler } from 'msw';
 import type {
+  AdminMediaDto,
   AdminRoleStatusDto,
   ApiErrorBody,
   AuthResponseDto,
@@ -65,6 +66,31 @@ function adminRoleRequired(): ApiErrorBody {
   };
 }
 
+function mediaNotFound(): ApiErrorBody {
+  return {
+    statusCode: 404,
+    code: 'VIDEO_NOT_FOUND',
+    message: 'Media not found',
+  };
+}
+
+/**
+ * Mirrors `AdminMediaController`'s `@UseGuards(JwtAuthGuard, AdminGuard)` —
+ * every `/admin/media*` handler below calls this first so a request without
+ * a valid admin bearer token gets the same 401/403 shape the real backend
+ * would return. Returns `null` when the request is authorized.
+ */
+function adminMediaAuthError(request: Request): ApiErrorBody | null {
+  const token = bearerTokenFrom(request);
+  if (token === ADMIN_ACCESS_TOKEN || token === ROTATED_ADMIN_ACCESS_TOKEN) {
+    return null;
+  }
+  if (token === NON_ADMIN_ACCESS_TOKEN) {
+    return adminRoleRequired();
+  }
+  return invalidAccessToken();
+}
+
 function adminAuthResponse(): AuthResponseDto {
   return {
     user: { id: ADMIN_USER_ID, email: ADMIN_EMAIL, displayName: 'Admin' },
@@ -119,7 +145,8 @@ function bearerTokenFrom(request: Request): string | null {
 export const SERIES_ALPHA_ID = 'series-alpha';
 export const SERIES_BETA_ID = 'series-beta';
 
-function videoFixture(
+/** Exported so individual test files can build custom feed fixtures (e.g. episode-tier tests, 11C-A5) without duplicating the default field set. */
+export function videoFixture(
   overrides: Partial<VideoResponseDto> &
     Pick<
       VideoResponseDto,
@@ -176,6 +203,100 @@ export const VIDEO_FEED_FIXTURE: VideoResponseDto[] = [
   }),
 ];
 
+/* ---------------------------------------------------------------------------
+ * Admin media (`GET/POST /admin/media/:id[...]`) — used by "manage media by
+ * ID" and the episode list's Unpublish action (11C-A5). Handlers respond
+ * purely from request content (the `:id` param + bearer token), not mutable
+ * module state, per the file-level convention above.
+ * ------------------------------------------------------------------------- */
+
+export const ADMIN_MEDIA_READY_ID = 'media-ready-1';
+export const ADMIN_MEDIA_PUBLISHED_ID = 'media-published-1';
+export const ADMIN_MEDIA_DRAFT_ID = 'media-draft-1';
+export const ADMIN_MEDIA_FAILED_ID = 'media-failed-1';
+export const ADMIN_MEDIA_UNKNOWN_ID = 'media-does-not-exist';
+
+function adminMediaFixture(
+  overrides: Partial<AdminMediaDto> &
+    Pick<AdminMediaDto, 'id' | 'lifecycleState'>,
+): AdminMediaDto {
+  return {
+    seriesId: SERIES_ALPHA_ID,
+    title: 'Alpha Extra Cut',
+    episodeNumber: 4,
+    channelName: 'Test Channel',
+    caption: 'Test caption',
+    category: 'Romance',
+    sourceLanguage: 'id',
+    hasEmbeddedIndonesianSubtitle: true,
+    objectStorageKey: null,
+    objectStorageVariant: null,
+    coverImageKey: null,
+    thumbnailImageKey: null,
+    durationSeconds: null,
+    width: null,
+    height: null,
+    ...overrides,
+  };
+}
+
+const ADMIN_MEDIA_BY_ID: Record<string, AdminMediaDto> = {
+  [ADMIN_MEDIA_READY_ID]: adminMediaFixture({
+    id: ADMIN_MEDIA_READY_ID,
+    lifecycleState: 'ready',
+    objectStorageKey: 'media/media-ready-1/source.mp4',
+    objectStorageVariant: 'source',
+    durationSeconds: 120,
+    width: 1080,
+    height: 1920,
+  }),
+  [ADMIN_MEDIA_PUBLISHED_ID]: adminMediaFixture({
+    id: ADMIN_MEDIA_PUBLISHED_ID,
+    lifecycleState: 'published',
+    objectStorageKey: 'media/media-published-1/source.mp4',
+    objectStorageVariant: 'source',
+    durationSeconds: 150,
+    width: 1080,
+    height: 1920,
+  }),
+  [ADMIN_MEDIA_DRAFT_ID]: adminMediaFixture({
+    id: ADMIN_MEDIA_DRAFT_ID,
+    lifecycleState: 'draft',
+  }),
+  [ADMIN_MEDIA_FAILED_ID]: adminMediaFixture({
+    id: ADMIN_MEDIA_FAILED_ID,
+    lifecycleState: 'failed',
+  }),
+};
+
+/**
+ * Used by the two real transition routes for ids outside
+ * {@link ADMIN_MEDIA_BY_ID} (e.g. the feed's own `video-*` ids, when
+ * Unpublish is clicked from the episode list) — synthesizes a plausible
+ * `AdminMediaDto` echoing the requested lifecycle state, the same way the
+ * real backend would return the updated row.
+ */
+function transitionedAdminMediaDto(
+  id: string,
+  lifecycleState: AdminMediaDto['lifecycleState'],
+): AdminMediaDto {
+  const known = ADMIN_MEDIA_BY_ID[id];
+  if (known) {
+    return { ...known, lifecycleState };
+  }
+  return adminMediaFixture({
+    id,
+    lifecycleState,
+    title: 'Untitled episode',
+    episodeNumber: 1,
+    objectStorageKey: `videos/${id}/source.mp4`,
+    objectStorageVariant: 'source',
+    durationSeconds: 90,
+    width: 1080,
+    height: 1920,
+  });
+}
+
 export const handlers: RequestHandler[] = [
   http.post('*/auth/login', async ({ request }) => {
     const body = (await request.json()) as LoginRequestBody;
@@ -222,5 +343,39 @@ export const handlers: RequestHandler[] = [
   // `@UseGuards`) — responds the same regardless of the bearer token.
   http.get('*/videos/feed', () => {
     return HttpResponse.json(VIDEO_FEED_FIXTURE, { status: 200 });
+  }),
+
+  http.get('*/admin/media/:id', ({ request, params }) => {
+    const authError = adminMediaAuthError(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const media = ADMIN_MEDIA_BY_ID[params.id as string];
+    if (!media) {
+      return HttpResponse.json(mediaNotFound(), { status: 404 });
+    }
+    return HttpResponse.json(media, { status: 200 });
+  }),
+
+  http.post('*/admin/media/:id/publish', ({ request, params }) => {
+    const authError = adminMediaAuthError(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const id = params.id as string;
+    return HttpResponse.json(transitionedAdminMediaDto(id, 'published'), {
+      status: 200,
+    });
+  }),
+
+  http.post('*/admin/media/:id/unpublish', ({ request, params }) => {
+    const authError = adminMediaAuthError(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const id = params.id as string;
+    return HttpResponse.json(transitionedAdminMediaDto(id, 'unpublished'), {
+      status: 200,
+    });
   }),
 ];
