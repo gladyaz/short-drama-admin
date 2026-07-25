@@ -1,53 +1,102 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { PageError } from '../components/PageError';
 import { PageLoading } from '../components/PageLoading';
 import { SeriesCard } from '../components/series/SeriesCard';
 import { SeriesForm } from '../components/series/SeriesForm';
-import { fetchVideoFeed } from '../lib/api';
-import { ALL_CATEGORIES, filterSeries } from '../lib/series/filter-series';
 import {
-  groupVideosIntoSeries,
-  type AdminSeriesSummary,
-} from '../lib/series/group-videos';
+  ApiError,
+  archiveSeries,
+  deleteSeries,
+  fetchSeriesList,
+  unarchiveSeries,
+  type SeriesDto,
+} from '../lib/api';
+import { filterSeries } from '../lib/series/filter-series';
+
+const SERIES_LIST_QUERY_KEY = ['admin', 'series', 'list'] as const;
 
 type FormState =
-  { mode: 'create' } | { mode: 'edit'; series: AdminSeriesSummary } | null;
+  { mode: 'create' } | { mode: 'edit'; series: SeriesDto } | null;
+
+interface DeleteError {
+  seriesId: string;
+  message: string;
+}
 
 /**
- * Series management (11C-A4).
- *
- * The list is a client-side grouping of the real, published-only
- * `GET /videos/feed` response (there is no series entity or series-list
- * endpoint on the backend — see `DECISIONS.md`). Search and category
- * filtering are purely client-side over that grouped list; there is no
- * backend search endpoint. Create/edit is CONTRACT-ONLY: the backend has no
- * series-CRUD endpoint, so the form is badged and never fabricates a
- * successful save (see `SeriesForm`).
+ * Series management — REAL as of Slice #4 (work unit 11F-6), against the
+ * admin-guarded `GET/POST/PATCH /admin/series` and the archive/unarchive/
+ * delete routes (`src/lib/api/series.ts`). Episode counts/lists per series
+ * live on the Media/Episode page (`GET /admin/media?seriesId=...`) — each
+ * card's "View episodes" link deep-links there.
  */
 export default function SeriesPage() {
+  const queryClient = useQueryClient();
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const [query, setQuery] = useState('');
+  const [formState, setFormState] = useState<FormState>(null);
+  const [deleteError, setDeleteError] = useState<DeleteError | null>(null);
+
   const { data, isPending, isError, refetch } = useQuery({
-    queryKey: ['admin', 'videos', 'feed'],
-    queryFn: fetchVideoFeed,
+    queryKey: [...SERIES_LIST_QUERY_KEY, includeArchived],
+    queryFn: () => fetchSeriesList({ includeArchived }),
   });
 
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState(ALL_CATEGORIES);
-  const [formState, setFormState] = useState<FormState>(null);
+  function invalidateList(): void {
+    void queryClient.invalidateQueries({ queryKey: SERIES_LIST_QUERY_KEY });
+  }
 
-  const allSeries = useMemo(
-    () => (data ? groupVideosIntoSeries(data) : []),
-    [data],
-  );
-  const categories = useMemo(
-    () =>
-      Array.from(new Set(data?.map((video) => video.category) ?? [])).sort(),
-    [data],
-  );
+  const archiveMutation = useMutation({
+    mutationFn: (series: SeriesDto) => archiveSeries(series.id),
+    onSuccess: invalidateList,
+  });
+  const unarchiveMutation = useMutation({
+    mutationFn: (series: SeriesDto) => unarchiveSeries(series.id),
+    onSuccess: invalidateList,
+  });
+  const deleteMutation = useMutation({
+    mutationFn: (series: SeriesDto) => deleteSeries(series.id),
+    onSuccess: () => {
+      setDeleteError(null);
+      invalidateList();
+    },
+    onError: (error, series) => {
+      if (
+        error instanceof ApiError &&
+        error.code === 'SERIES_HAS_PUBLISHED_EPISODES'
+      ) {
+        setDeleteError({
+          seriesId: series.id,
+          message:
+            'This series still has published episodes and cannot be deleted. Archive it instead, or unpublish its episodes first.',
+        });
+      } else {
+        setDeleteError({
+          seriesId: series.id,
+          message:
+            error instanceof ApiError
+              ? error.message
+              : 'Could not delete the series. Try again.',
+        });
+      }
+    },
+  });
+
   const visibleSeries = useMemo(
-    () => filterSeries(allSeries, query, category),
-    [allSeries, query, category],
+    () => filterSeries(data ?? [], query),
+    [data, query],
   );
+
+  function handleDelete(series: SeriesDto): void {
+    setDeleteError(null);
+    deleteMutation.mutate(series);
+  }
+
+  function handleFormSaved(): void {
+    setFormState(null);
+    invalidateList();
+  }
 
   if (isPending) {
     return <PageLoading label="Loading series" />;
@@ -57,7 +106,7 @@ export default function SeriesPage() {
     return (
       <PageError
         title="Could not load series"
-        detail="The video feed request failed. Check your connection and try again."
+        detail="The admin series request failed. Check your connection and try again."
         onRetry={() => void refetch()}
       />
     );
@@ -68,10 +117,10 @@ export default function SeriesPage() {
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold text-text">Series</h1>
         <p className="max-w-2xl text-sm text-text-secondary">
-          Series are grouped client-side from the published video feed (
-          <code className="text-text">GET /videos/feed</code>). Episode counts
-          and status below reflect published episodes only — draft, unpublished,
-          or failed media are not visible here.
+          Series metadata comes from the real{' '}
+          <code className="text-text">GET /admin/series</code>. Episode
+          lists/counts live on the Episodes / Media page — use "View episodes"
+          on a card to jump there pre-filtered by series.
         </p>
       </div>
 
@@ -89,21 +138,14 @@ export default function SeriesPage() {
             />
           </label>
 
-          <label className="flex flex-col gap-1.5 text-sm text-text">
-            <span className="sr-only">Filter by category</span>
-            <select
-              aria-label="Filter by category"
-              value={category}
-              onChange={(event) => setCategory(event.target.value)}
-              className="rounded-md border border-border bg-surface px-3 py-2 text-text focus:border-primary focus:outline-none"
-            >
-              <option value={ALL_CATEGORIES}>All categories</option>
-              {categories.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
+          <label className="flex items-center gap-2 text-sm text-text">
+            <input
+              type="checkbox"
+              checked={includeArchived}
+              onChange={(event) => setIncludeArchived(event.target.checked)}
+              className="h-4 w-4 rounded border-border"
+            />
+            Show archived
           </label>
         </div>
 
@@ -121,14 +163,15 @@ export default function SeriesPage() {
           mode={formState.mode}
           series={formState.mode === 'edit' ? formState.series : undefined}
           onClose={() => setFormState(null)}
+          onSaved={handleFormSaved}
         />
       ) : null}
 
       {visibleSeries.length === 0 ? (
         <p className="text-sm text-text-secondary">
-          {allSeries.length === 0
-            ? 'No published videos were returned by the feed.'
-            : 'No series match your search/filter.'}
+          {(data ?? []).length === 0
+            ? 'No series exist yet.'
+            : 'No series match your search.'}
         </p>
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -138,6 +181,26 @@ export default function SeriesPage() {
               series={series}
               onEdit={(selected) =>
                 setFormState({ mode: 'edit', series: selected })
+              }
+              onArchive={(selected) => archiveMutation.mutate(selected)}
+              onUnarchive={(selected) => unarchiveMutation.mutate(selected)}
+              onDelete={handleDelete}
+              isArchiving={
+                archiveMutation.isPending &&
+                archiveMutation.variables?.id === series.id
+              }
+              isUnarchiving={
+                unarchiveMutation.isPending &&
+                unarchiveMutation.variables?.id === series.id
+              }
+              isDeleting={
+                deleteMutation.isPending &&
+                deleteMutation.variables?.id === series.id
+              }
+              deleteErrorMessage={
+                deleteError?.seriesId === series.id
+                  ? deleteError.message
+                  : undefined
               }
             />
           ))}

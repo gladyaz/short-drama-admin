@@ -27,7 +27,7 @@ export default function DashboardPage() {
         >
           <h2 className="text-base font-semibold text-text">Series</h2>
           <p className="mt-1 text-sm text-text-secondary">
-            Browse series grouped from the published video feed.
+            Create, edit, archive, and delete series metadata.
           </p>
         </Link>
         <Link
@@ -38,8 +38,8 @@ export default function DashboardPage() {
             Episodes / Media
           </h2>
           <p className="mt-1 text-sm text-text-secondary">
-            Manage episode lifecycle: publish, unpublish, and look up media by
-            ID.
+            Browse, search, and filter the full media inventory; edit metadata,
+            tier, and lifecycle state.
           </p>
         </Link>
       </div>

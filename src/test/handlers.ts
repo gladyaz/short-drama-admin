@@ -6,19 +6,23 @@ import type {
   ApiErrorBody,
   AuthResponseDto,
   CreateMediaUploadResponseDto,
-  VideoResponseDto,
+  SeriesDto,
 } from '../lib/api';
 
 /**
  * MSW request handlers shared across the test suite, plus the fixed
  * fixture values individual tests assert against. Handlers respond purely
- * based on request content (credentials / bearer token / refresh token), not
- * mutable module state, so tests stay isolated from each other without
- * relying on handler ordering or `server.resetHandlers()` timing.
+ * based on request content (credentials / bearer token / query params /
+ * body), not mutable module state, so tests stay isolated from each other
+ * without relying on handler ordering or `server.resetHandlers()` timing —
+ * the `GET /admin/media` and `GET /admin/series` list handlers below apply
+ * their real query-param filtering as a pure function over a fixed fixture
+ * array, so filter behavior is genuinely exercised without any handler
+ * needing to remember state across requests.
  *
  * Individual tests may still override a handler with `server.use(...)` for a
- * one-off case (e.g. a 500, or a sequenced 401-then-200 for the
- * refresh-on-401 test).
+ * one-off case (e.g. a 500, a 409 conflict, or a sequenced response to prove
+ * a list refetches after a mutation).
  */
 
 export const ADMIN_EMAIL = 'admin@shortdrama.test';
@@ -75,13 +79,21 @@ function mediaNotFound(): ApiErrorBody {
   };
 }
 
+function seriesNotFound(): ApiErrorBody {
+  return {
+    statusCode: 404,
+    code: 'SERIES_NOT_FOUND',
+    message: 'Series not found',
+  };
+}
+
 /**
- * Mirrors `AdminMediaController`'s `@UseGuards(JwtAuthGuard, AdminGuard)` —
- * every `/admin/media*` handler below calls this first so a request without
- * a valid admin bearer token gets the same 401/403 shape the real backend
- * would return. Returns `null` when the request is authorized.
+ * Mirrors every `/admin/*` controller's `@UseGuards(JwtAuthGuard,
+ * AdminGuard)` — every admin-guarded handler below calls this first so a
+ * request without a valid admin bearer token gets the same 401/403 shape the
+ * real backend would return. Returns `null` when the request is authorized.
  */
-function adminMediaAuthError(request: Request): ApiErrorBody | null {
+function requireAdminAuth(request: Request): ApiErrorBody | null {
   const token = bearerTokenFrom(request);
   if (token === ADMIN_ACCESS_TOKEN || token === ROTATED_ADMIN_ACCESS_TOKEN) {
     return null;
@@ -138,84 +150,16 @@ function bearerTokenFrom(request: Request): string | null {
 }
 
 /* ---------------------------------------------------------------------------
- * Video feed (`GET /videos/feed`) — used by Series management (11C-A4). The
- * fixture spans two `seriesId`s and two `category` values so tests can
- * assert grouping, episode counts, and both search and category filtering.
+ * Admin media (`GET/POST/PATCH /admin/media[...]`) — the real admin
+ * inventory, used by the Episodes/Media page and "manage media by ID"
+ * (Slice #4, work unit 11F-6). `ADMIN_MEDIA_LIST_FIXTURE` spans two
+ * `seriesId`s, every lifecycle state, both tiers, and two categories so
+ * `GET /admin/media`'s search/status/tier/category/seriesId filters (and
+ * pagination) can be genuinely exercised through the rendered UI.
  * ------------------------------------------------------------------------- */
 
 export const SERIES_ALPHA_ID = 'series-alpha';
 export const SERIES_BETA_ID = 'series-beta';
-
-/** Exported so individual test files can build custom feed fixtures (e.g. episode-tier tests, 11C-A5) without duplicating the default field set. */
-export function videoFixture(
-  overrides: Partial<VideoResponseDto> &
-    Pick<
-      VideoResponseDto,
-      'id' | 'seriesId' | 'episodeNumber' | 'title' | 'category'
-    >,
-): VideoResponseDto {
-  return {
-    channelName: 'Test Channel',
-    caption: 'Test caption',
-    storageKey: 'videos/test.mp4',
-    playbackUrl: 'https://cdn.example.test/videos/test.mp4',
-    sourceLanguage: 'id',
-    hasEmbeddedIndonesianSubtitle: true,
-    likeCount: 0,
-    ...overrides,
-  };
-}
-
-export const VIDEO_FEED_FIXTURE: VideoResponseDto[] = [
-  videoFixture({
-    id: 'video-alpha-1',
-    seriesId: SERIES_ALPHA_ID,
-    episodeNumber: 1,
-    title: 'Alpha Beginnings',
-    category: 'Romance',
-  }),
-  videoFixture({
-    id: 'video-alpha-2',
-    seriesId: SERIES_ALPHA_ID,
-    episodeNumber: 2,
-    title: 'Alpha Rising',
-    category: 'Romance',
-  }),
-  videoFixture({
-    id: 'video-alpha-3',
-    seriesId: SERIES_ALPHA_ID,
-    episodeNumber: 3,
-    title: 'Alpha Finale',
-    category: 'Romance',
-  }),
-  videoFixture({
-    id: 'video-beta-1',
-    seriesId: SERIES_BETA_ID,
-    episodeNumber: 1,
-    title: 'Beta Origins',
-    category: 'Thriller',
-  }),
-  videoFixture({
-    id: 'video-beta-2',
-    seriesId: SERIES_BETA_ID,
-    episodeNumber: 2,
-    title: 'Beta Endgame',
-    category: 'Thriller',
-  }),
-];
-
-/* ---------------------------------------------------------------------------
- * Admin media (`GET/POST /admin/media/:id[...]`) — used by "manage media by
- * ID" and the episode list's Unpublish action (11C-A5). Handlers respond
- * purely from request content (the `:id` param + bearer token), not mutable
- * module state, per the file-level convention above.
- * ------------------------------------------------------------------------- */
-
-export const ADMIN_MEDIA_READY_ID = 'media-ready-1';
-export const ADMIN_MEDIA_PUBLISHED_ID = 'media-published-1';
-export const ADMIN_MEDIA_DRAFT_ID = 'media-draft-1';
-export const ADMIN_MEDIA_FAILED_ID = 'media-failed-1';
-export const ADMIN_MEDIA_UNKNOWN_ID = 'media-does-not-exist';
 
 function adminMediaFixture(
   overrides: Partial<AdminMediaDto> &
@@ -237,9 +181,16 @@ function adminMediaFixture(
     durationSeconds: null,
     width: null,
     height: null,
+    accessTierOverride: 'free',
     ...overrides,
   };
 }
+
+export const ADMIN_MEDIA_READY_ID = 'media-ready-1';
+export const ADMIN_MEDIA_PUBLISHED_ID = 'media-published-1';
+export const ADMIN_MEDIA_DRAFT_ID = 'media-draft-1';
+export const ADMIN_MEDIA_FAILED_ID = 'media-failed-1';
+export const ADMIN_MEDIA_UNKNOWN_ID = 'media-does-not-exist';
 
 const ADMIN_MEDIA_BY_ID: Record<string, AdminMediaDto> = {
   [ADMIN_MEDIA_READY_ID]: adminMediaFixture({
@@ -250,6 +201,7 @@ const ADMIN_MEDIA_BY_ID: Record<string, AdminMediaDto> = {
     durationSeconds: 120,
     width: 1080,
     height: 1920,
+    accessTierOverride: 'premium',
   }),
   [ADMIN_MEDIA_PUBLISHED_ID]: adminMediaFixture({
     id: ADMIN_MEDIA_PUBLISHED_ID,
@@ -271,17 +223,99 @@ const ADMIN_MEDIA_BY_ID: Record<string, AdminMediaDto> = {
 };
 
 /**
- * Used by the two real transition routes for ids outside
- * {@link ADMIN_MEDIA_BY_ID} (e.g. the feed's own `video-*` ids, when
- * Unpublish is clicked from the episode list) — synthesizes a plausible
- * `AdminMediaDto` echoing the requested lifecycle state, the same way the
- * real backend would return the updated row.
+ * The `GET /admin/media` inventory fixture (work unit 11F-6): 2 series, all
+ * 5 lifecycle states, both tiers, 2 categories. Order matches the contract's
+ * "deterministic, `sortOrder` then `id`" convention closely enough for
+ * fixture purposes (declaration order below).
+ */
+export const ADMIN_MEDIA_LIST_FIXTURE: AdminMediaDto[] = [
+  adminMediaFixture({
+    id: 'video-alpha-1',
+    seriesId: SERIES_ALPHA_ID,
+    episodeNumber: 1,
+    title: 'Alpha Beginnings',
+    category: 'Romance',
+    lifecycleState: 'published',
+    accessTierOverride: 'free',
+  }),
+  adminMediaFixture({
+    id: 'video-alpha-2',
+    seriesId: SERIES_ALPHA_ID,
+    episodeNumber: 2,
+    title: 'Alpha Rising',
+    category: 'Romance',
+    lifecycleState: 'published',
+    accessTierOverride: 'free',
+  }),
+  adminMediaFixture({
+    id: 'video-alpha-6',
+    seriesId: SERIES_ALPHA_ID,
+    episodeNumber: 6,
+    title: 'Alpha Vault',
+    category: 'Romance',
+    lifecycleState: 'published',
+    accessTierOverride: 'premium',
+  }),
+  adminMediaFixture({
+    id: 'video-alpha-draft',
+    seriesId: SERIES_ALPHA_ID,
+    episodeNumber: 7,
+    title: 'Alpha Draft Cut',
+    category: 'Romance',
+    lifecycleState: 'draft',
+    accessTierOverride: 'premium',
+  }),
+  adminMediaFixture({
+    id: 'video-beta-1',
+    seriesId: SERIES_BETA_ID,
+    episodeNumber: 1,
+    title: 'Beta Origins',
+    category: 'Thriller',
+    channelName: 'Channel B',
+    lifecycleState: 'published',
+    accessTierOverride: 'free',
+  }),
+  adminMediaFixture({
+    id: 'video-beta-2',
+    seriesId: SERIES_BETA_ID,
+    episodeNumber: 2,
+    title: 'Beta Endgame',
+    category: 'Thriller',
+    channelName: 'Channel B',
+    lifecycleState: 'unpublished',
+    accessTierOverride: 'free',
+  }),
+  adminMediaFixture({
+    id: 'video-beta-failed',
+    seriesId: SERIES_BETA_ID,
+    episodeNumber: 9,
+    title: 'Beta Lost Cut',
+    category: 'Thriller',
+    channelName: 'Channel B',
+    lifecycleState: 'failed',
+    accessTierOverride: 'premium',
+  }),
+];
+
+/** Every fixture record (both the by-id and the list fixtures), keyed by id — used by the item-level routes below. */
+const ALL_ADMIN_MEDIA_BY_ID: Record<string, AdminMediaDto> = {
+  ...ADMIN_MEDIA_BY_ID,
+  ...Object.fromEntries(
+    ADMIN_MEDIA_LIST_FIXTURE.map((media) => [media.id, media]),
+  ),
+};
+
+/**
+ * Used by the two real transition routes for ids outside every known
+ * fixture — synthesizes a plausible `AdminMediaDto` echoing the requested
+ * lifecycle state, the same way the real backend would return the updated
+ * row.
  */
 function transitionedAdminMediaDto(
   id: string,
   lifecycleState: AdminMediaDto['lifecycleState'],
 ): AdminMediaDto {
-  const known = ADMIN_MEDIA_BY_ID[id];
+  const known = ALL_ADMIN_MEDIA_BY_ID[id];
   if (known) {
     return { ...known, lifecycleState };
   }
@@ -352,18 +386,55 @@ function createMediaUploadResponse(
   };
 }
 
-export const handlers: RequestHandler[] = [
-  http.post('*/admin/media', async ({ request }) => {
-    const authError = adminMediaAuthError(request);
-    if (authError) {
-      return HttpResponse.json(authError, { status: authError.statusCode });
-    }
-    const body = (await request.json()) as CreateMediaUploadRequestBody;
-    return HttpResponse.json(createMediaUploadResponse(body), {
-      status: 201,
-    });
-  }),
+/* ---------------------------------------------------------------------------
+ * Admin series (`GET/POST/PATCH /admin/series[...]`) — the real series
+ * metadata CRUD (Slice #4, work unit 11F-6).
+ * ------------------------------------------------------------------------- */
 
+export const SERIES_ARCHIVED_ID = 'series-archived';
+
+function seriesFixture(
+  overrides: Partial<SeriesDto> & Pick<SeriesDto, 'id' | 'title'>,
+): SeriesDto {
+  return {
+    coverImageKey: null,
+    sortOrder: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    archivedAt: null,
+    ...overrides,
+  };
+}
+
+export const ADMIN_SERIES_FIXTURE: SeriesDto[] = [
+  seriesFixture({
+    id: SERIES_ALPHA_ID,
+    title: 'Alpha Beginnings',
+    sortOrder: 0,
+  }),
+  seriesFixture({ id: SERIES_BETA_ID, title: 'Beta Origins', sortOrder: 1 }),
+  seriesFixture({
+    id: SERIES_ARCHIVED_ID,
+    title: 'Gone But Not Forgotten',
+    sortOrder: 2,
+    archivedAt: '2026-06-01T00:00:00.000Z',
+  }),
+];
+
+interface CreateSeriesRequestBody {
+  id?: string;
+  title?: string;
+  coverImageKey?: string;
+  sortOrder?: number;
+}
+
+interface UpdateSeriesRequestBody {
+  title?: string;
+  coverImageKey?: string;
+  sortOrder?: number;
+}
+
+export const handlers: RequestHandler[] = [
   http.post('*/auth/login', async ({ request }) => {
     const body = (await request.json()) as LoginRequestBody;
 
@@ -405,26 +476,113 @@ export const handlers: RequestHandler[] = [
     return HttpResponse.json(invalidAccessToken(), { status: 401 });
   }),
 
-  // Public, unguarded on the real backend (`VideosController.getFeed` has no
-  // `@UseGuards`) — responds the same regardless of the bearer token.
-  http.get('*/videos/feed', () => {
-    return HttpResponse.json(VIDEO_FEED_FIXTURE, { status: 200 });
-  }),
-
-  http.get('*/admin/media/:id', ({ request, params }) => {
-    const authError = adminMediaAuthError(request);
+  http.post('*/admin/media', async ({ request }) => {
+    const authError = requireAdminAuth(request);
     if (authError) {
       return HttpResponse.json(authError, { status: authError.statusCode });
     }
-    const media = ADMIN_MEDIA_BY_ID[params.id as string];
+    const body = (await request.json()) as CreateMediaUploadRequestBody;
+    return HttpResponse.json(createMediaUploadResponse(body), {
+      status: 201,
+    });
+  }),
+
+  /**
+   * The real inventory list (work unit 11F-6): applies `status`/`seriesId`/
+   * `search`/`tier`/`category`/`page`/`pageSize` as a pure filter over
+   * `ADMIN_MEDIA_LIST_FIXTURE`, mirroring the backend's own filter semantics
+   * (search = substring across title/caption/channelName; the rest = exact
+   * match) closely enough to exercise the real UI wiring end-to-end.
+   */
+  http.get('*/admin/media', ({ request }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+
+    const url = new URL(request.url);
+    const status = url.searchParams.get('status');
+    const seriesId = url.searchParams.get('seriesId');
+    const search = url.searchParams.get('search')?.trim().toLowerCase();
+    const tier = url.searchParams.get('tier');
+    const category = url.searchParams.get('category');
+    const page = Number(url.searchParams.get('page') ?? '1') || 1;
+    const pageSize = Number(url.searchParams.get('pageSize') ?? '20') || 20;
+
+    let filtered = ADMIN_MEDIA_LIST_FIXTURE;
+    if (status) {
+      filtered = filtered.filter((media) => media.lifecycleState === status);
+    }
+    if (seriesId) {
+      filtered = filtered.filter((media) => media.seriesId === seriesId);
+    }
+    if (search) {
+      filtered = filtered.filter(
+        (media) =>
+          media.title.toLowerCase().includes(search) ||
+          media.caption.toLowerCase().includes(search) ||
+          media.channelName.toLowerCase().includes(search),
+      );
+    }
+    if (tier) {
+      filtered = filtered.filter((media) => media.accessTierOverride === tier);
+    }
+    if (category) {
+      filtered = filtered.filter((media) => media.category === category);
+    }
+
+    const total = filtered.length;
+    const start = (page - 1) * pageSize;
+    const items = filtered.slice(start, start + pageSize);
+
+    return HttpResponse.json({ items, total, page, pageSize }, { status: 200 });
+  }),
+
+  http.get('*/admin/media/:id', ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const media = ALL_ADMIN_MEDIA_BY_ID[params.id as string];
     if (!media) {
       return HttpResponse.json(mediaNotFound(), { status: 404 });
     }
     return HttpResponse.json(media, { status: 200 });
   }),
 
+  http.patch('*/admin/media/:id', async ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const existing = ALL_ADMIN_MEDIA_BY_ID[params.id as string];
+    if (!existing) {
+      return HttpResponse.json(mediaNotFound(), { status: 404 });
+    }
+    const body = (await request.json()) as Partial<AdminMediaDto>;
+    return HttpResponse.json({ ...existing, ...body }, { status: 200 });
+  }),
+
+  http.patch('*/admin/media/:id/access-tier', async ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const existing = ALL_ADMIN_MEDIA_BY_ID[params.id as string];
+    if (!existing) {
+      return HttpResponse.json(mediaNotFound(), { status: 404 });
+    }
+    const body = (await request.json()) as {
+      tier: 'free' | 'premium' | null;
+    };
+    return HttpResponse.json(
+      { ...existing, accessTierOverride: body.tier },
+      { status: 200 },
+    );
+  }),
+
   http.post('*/admin/media/:id/publish', ({ request, params }) => {
-    const authError = adminMediaAuthError(request);
+    const authError = requireAdminAuth(request);
     if (authError) {
       return HttpResponse.json(authError, { status: authError.statusCode });
     }
@@ -435,7 +593,7 @@ export const handlers: RequestHandler[] = [
   }),
 
   http.post('*/admin/media/:id/unpublish', ({ request, params }) => {
-    const authError = adminMediaAuthError(request);
+    const authError = requireAdminAuth(request);
     if (authError) {
       return HttpResponse.json(authError, { status: authError.statusCode });
     }
@@ -443,5 +601,121 @@ export const handlers: RequestHandler[] = [
     return HttpResponse.json(transitionedAdminMediaDto(id, 'unpublished'), {
       status: 200,
     });
+  }),
+
+  http.get('*/admin/series', ({ request }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const url = new URL(request.url);
+    const includeArchived = url.searchParams.get('includeArchived') === 'true';
+    const items = includeArchived
+      ? ADMIN_SERIES_FIXTURE
+      : ADMIN_SERIES_FIXTURE.filter((series) => series.archivedAt === null);
+    return HttpResponse.json(items, { status: 200 });
+  }),
+
+  http.get('*/admin/series/:id', ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const series = ADMIN_SERIES_FIXTURE.find((item) => item.id === params.id);
+    if (!series) {
+      return HttpResponse.json(seriesNotFound(), { status: 404 });
+    }
+    return HttpResponse.json(series, { status: 200 });
+  }),
+
+  http.post('*/admin/series', async ({ request }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const body = (await request.json()) as CreateSeriesRequestBody;
+    const conflict = ADMIN_SERIES_FIXTURE.some((item) => item.id === body.id);
+    if (conflict) {
+      return HttpResponse.json(
+        {
+          statusCode: 409,
+          code: 'SERIES_ALREADY_EXISTS',
+          message: 'A series with this id already exists',
+        },
+        { status: 409 },
+      );
+    }
+    const now = new Date().toISOString();
+    return HttpResponse.json(
+      seriesFixture({
+        id: body.id ?? 'series-unknown',
+        title: body.title ?? 'Untitled series',
+        coverImageKey: body.coverImageKey ?? null,
+        sortOrder: body.sortOrder ?? 0,
+        createdAt: now,
+        updatedAt: now,
+      }),
+      { status: 201 },
+    );
+  }),
+
+  http.patch('*/admin/series/:id', async ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const series = ADMIN_SERIES_FIXTURE.find((item) => item.id === params.id);
+    if (!series) {
+      return HttpResponse.json(seriesNotFound(), { status: 404 });
+    }
+    const body = (await request.json()) as UpdateSeriesRequestBody;
+    return HttpResponse.json(
+      { ...series, ...body, updatedAt: new Date().toISOString() },
+      { status: 200 },
+    );
+  }),
+
+  http.post('*/admin/series/:id/archive', ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const series = ADMIN_SERIES_FIXTURE.find((item) => item.id === params.id);
+    if (!series) {
+      return HttpResponse.json(seriesNotFound(), { status: 404 });
+    }
+    return HttpResponse.json(
+      { ...series, archivedAt: series.archivedAt ?? new Date().toISOString() },
+      { status: 200 },
+    );
+  }),
+
+  http.post('*/admin/series/:id/unarchive', ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const series = ADMIN_SERIES_FIXTURE.find((item) => item.id === params.id);
+    if (!series) {
+      return HttpResponse.json(seriesNotFound(), { status: 404 });
+    }
+    return HttpResponse.json({ ...series, archivedAt: null }, { status: 200 });
+  }),
+
+  /**
+   * Default: the guarded hard delete succeeds (204). Individual tests
+   * override this with `server.use(...)` to exercise the
+   * `409 SERIES_HAS_PUBLISHED_EPISODES` refusal.
+   */
+  http.delete('*/admin/series/:id', ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const series = ADMIN_SERIES_FIXTURE.find((item) => item.id === params.id);
+    if (!series) {
+      return HttpResponse.json(seriesNotFound(), { status: 404 });
+    }
+    return new HttpResponse(null, { status: 204 });
   }),
 ];

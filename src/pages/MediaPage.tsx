@@ -1,82 +1,119 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
-import { ContractOnlyBadge } from '../components/ContractOnlyBadge';
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { EpisodeList } from '../components/media/EpisodeList';
 import { EpisodeMetadataForm } from '../components/media/EpisodeMetadataForm';
 import { EpisodeUploadForm } from '../components/media/EpisodeUploadForm';
 import { ManageMediaPanel } from '../components/media/ManageMediaPanel';
+import { MediaFiltersBar } from '../components/media/MediaFiltersBar';
 import { PageError } from '../components/PageError';
 import { PageLoading } from '../components/PageLoading';
 import {
-  fetchVideoFeed,
+  ApiError,
+  fetchAdminMediaList,
+  publishMedia,
   unpublishMedia,
-  type VideoResponseDto,
+  updateAccessTier,
+  type AdminMediaDto,
 } from '../lib/api';
-import { ALL_CATEGORIES, filterEpisodes } from '../lib/media/filter-episodes';
+import type { RealMediaTransition } from '../lib/media/lifecycle-transitions';
+import {
+  EMPTY_MEDIA_FILTERS,
+  type MediaFiltersState,
+} from '../lib/media/media-filters';
 
-const FEED_QUERY_KEY = ['admin', 'videos', 'feed'];
+const MEDIA_LIST_QUERY_KEY = ['admin', 'media', 'list'] as const;
+const PAGE_SIZE = 20;
 
-const UNPUBLISH_LIMITATION_DETAIL =
-  'There is no GET /admin/media list endpoint. Once an episode is unpublished it leaves GET /videos/feed and disappears from this list — use "Manage media by ID" below (with its id) to publish it again.';
+interface TransitionVariables {
+  episode: AdminMediaDto;
+  transition: RealMediaTransition;
+}
+
+interface TierVariables {
+  episode: AdminMediaDto;
+  tier: 'free' | 'premium' | null;
+}
 
 /**
- * Episode / media management (11C-A5).
+ * Episode / media management — REAL as of Slice #4 (work unit 11F-6).
  *
  * REAL surfaces:
- *   - The episode list below is sourced from the real, published-only
- *     `GET /videos/feed` (there is no admin media-list endpoint — see
- *     `DECISIONS.md`). Search/category filtering is client-side only.
- *   - "Unpublish" on a listed episode calls the real
- *     `POST /admin/media/:id/unpublish` and invalidates the feed query on
- *     success — because the feed is published-only, the episode then leaves
- *     this list (badged above the list).
- *   - "Manage media by ID" (`ManageMediaPanel`) looks up any record by id via
- *     the real `GET /admin/media/:id` and offers the state-appropriate real
- *     `publish`/`unpublish` transition — the only way to reach a
- *     draft/ready/unpublished/failed record, or to re-publish one that was
- *     just unpublished above.
+ *   - The inventory table is sourced from the real
+ *     `GET /admin/media` (ALL lifecycle states — draft/ready/published/
+ *     unpublished/failed — unlike the old published-only
+ *     `GET /videos/feed`), with real `search`/`status`/`tier`/`category`/
+ *     `seriesId` filters and pagination.
+ *   - Publish/Unpublish call the real
+ *     `POST /admin/media/:id/publish|unpublish`.
+ *   - "Edit metadata" opens `EpisodeMetadataForm`, which saves via the real
+ *     `PATCH /admin/media/:id`.
+ *   - The Tier column's control writes the real
+ *     `PATCH /admin/media/:id/access-tier`.
+ *   - "Manage media by ID" (`ManageMediaPanel`) remains a real, exact-id
+ *     lookup/transition tool, unchanged.
  *
- * CONTRACT-ONLY (badged, no network call, never fabricates success):
- *   - "Edit metadata" opens `EpisodeMetadataForm` — no metadata `PATCH`
- *     endpoint exists.
- *   - The Free/Premium column is derived from `episodeNumber` only
- *     (`src/lib/media/free-tier.ts`); there is no per-episode override.
- *   - "New episode" opens `EpisodeUploadForm`, showing the fields a real
- *     upload would collect; file selection, the real `POST /admin/media`
- *     call, and the mock upload adapter land in 11C-A6.
+ * STILL MOCKED (unchanged by this slice):
+ *   - "New episode" (`EpisodeUploadForm`): `POST /admin/media` (draft-create)
+ *     is real; the byte transfer to the presigned URL it returns is always
+ *     the `MockUploadAdapter` — see that component's own doc.
  */
 export default function MediaPage() {
   const queryClient = useQueryClient();
-  const { data, isPending, isError, refetch } = useQuery({
-    queryKey: FEED_QUERY_KEY,
-    queryFn: fetchVideoFeed,
-  });
+  const [searchParams] = useSearchParams();
 
-  const [query, setQuery] = useState('');
-  const [category, setCategory] = useState(ALL_CATEGORIES);
-  const [metadataTarget, setMetadataTarget] = useState<VideoResponseDto | null>(
+  const [filters, setFilters] = useState<MediaFiltersState>(() => ({
+    ...EMPTY_MEDIA_FILTERS,
+    seriesId: searchParams.get('seriesId') ?? '',
+  }));
+  const [page, setPage] = useState(1);
+  const [metadataTarget, setMetadataTarget] = useState<AdminMediaDto | null>(
     null,
   );
   const [showUploadForm, setShowUploadForm] = useState(false);
 
-  const unpublishMutation = useMutation({
-    mutationFn: (episode: VideoResponseDto) => unpublishMedia(episode.id),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: FEED_QUERY_KEY });
-    },
+  function handleFiltersChange(next: MediaFiltersState): void {
+    setFilters(next);
+    setPage(1);
+  }
+
+  function invalidateList(): void {
+    void queryClient.invalidateQueries({ queryKey: MEDIA_LIST_QUERY_KEY });
+  }
+
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey: [...MEDIA_LIST_QUERY_KEY, filters, page],
+    queryFn: () =>
+      fetchAdminMediaList({
+        search: filters.search,
+        status: filters.status || undefined,
+        tier: filters.tier || undefined,
+        category: filters.category || undefined,
+        seriesId: filters.seriesId || undefined,
+        page,
+        pageSize: PAGE_SIZE,
+      }),
+    placeholderData: keepPreviousData,
   });
 
-  const categories = useMemo(
-    () =>
-      Array.from(
-        new Set(data?.map((episode) => episode.category) ?? []),
-      ).sort(),
-    [data],
-  );
-  const visibleEpisodes = useMemo(
-    () => filterEpisodes(data ?? [], query, category),
-    [data, query, category],
-  );
+  const transitionMutation = useMutation({
+    mutationFn: ({ episode, transition }: TransitionVariables) =>
+      transition === 'publish'
+        ? publishMedia(episode.id)
+        : unpublishMedia(episode.id),
+    onSuccess: invalidateList,
+  });
+
+  const tierMutation = useMutation({
+    mutationFn: ({ episode, tier }: TierVariables) =>
+      updateAccessTier(episode.id, tier),
+    onSuccess: invalidateList,
+  });
 
   if (isPending) {
     return <PageLoading label="Loading episodes" />;
@@ -86,61 +123,28 @@ export default function MediaPage() {
     return (
       <PageError
         title="Could not load episodes"
-        detail="The video feed request failed. Check your connection and try again."
+        detail="The admin media request failed. Check your connection and try again."
         onRetry={() => void refetch()}
       />
     );
   }
+
+  const totalPages = Math.max(1, Math.ceil(data.total / data.pageSize));
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold text-text">Episodes / Media</h1>
         <p className="max-w-2xl text-sm text-text-secondary">
-          Episodes are listed from the published video feed (
-          <code className="text-text">GET /videos/feed</code>); draft, ready,
-          unpublished, or failed media never appear here. Free/Premium is
-          derived from the episode number, not stored per-episode.
+          Episodes are listed from the real{' '}
+          <code className="text-text">GET /admin/media</code>, across every
+          lifecycle state (draft, ready, published, unpublished, failed) — not
+          just published ones.
         </p>
-        <div>
-          <ContractOnlyBadge
-            label="Unpublish removes it from this list"
-            detail={UNPUBLISH_LIMITATION_DETAIL}
-          />
-        </div>
       </div>
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <label className="flex flex-col gap-1.5 text-sm text-text sm:w-64">
-            <span className="sr-only">Search episodes</span>
-            <input
-              type="search"
-              placeholder="Search by title or ID"
-              aria-label="Search episodes"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="rounded-md border border-border bg-surface px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1.5 text-sm text-text">
-            <span className="sr-only">Filter by category</span>
-            <select
-              aria-label="Filter by category"
-              value={category}
-              onChange={(event) => setCategory(event.target.value)}
-              className="rounded-md border border-border bg-surface px-3 py-2 text-text focus:border-primary focus:outline-none"
-            >
-              <option value={ALL_CATEGORIES}>All categories</option>
-              {categories.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <MediaFiltersBar filters={filters} onChange={handleFiltersChange} />
 
         <button
           type="button"
@@ -152,46 +156,92 @@ export default function MediaPage() {
       </div>
 
       {showUploadForm ? (
-        <EpisodeUploadForm onClose={() => setShowUploadForm(false)} />
+        <EpisodeUploadForm
+          onClose={() => {
+            setShowUploadForm(false);
+            invalidateList();
+          }}
+        />
       ) : null}
 
       {metadataTarget ? (
         <EpisodeMetadataForm
           episode={metadataTarget}
           onClose={() => setMetadataTarget(null)}
+          onSaved={() => {
+            setMetadataTarget(null);
+            invalidateList();
+          }}
         />
       ) : null}
 
-      {visibleEpisodes.length === 0 ? (
+      {data.items.length === 0 ? (
         <p className="text-sm text-text-secondary">
-          {data && data.length === 0
-            ? 'No published videos were returned by the feed.'
-            : 'No episodes match your search/filter.'}
+          No episodes match the current filters.
         </p>
       ) : (
         <EpisodeList
-          episodes={visibleEpisodes}
-          unpublishingId={
-            unpublishMutation.isPending
-              ? (unpublishMutation.variables?.id ?? null)
+          episodes={data.items}
+          pendingTransitionId={
+            transitionMutation.isPending
+              ? (transitionMutation.variables?.episode.id ?? null)
               : null
           }
-          onUnpublish={(episode) => unpublishMutation.mutate(episode)}
+          onTransition={(episode, transition) =>
+            transitionMutation.mutate({ episode, transition })
+          }
           onEditMetadata={(episode) => setMetadataTarget(episode)}
+          pendingTierId={
+            tierMutation.isPending
+              ? (tierMutation.variables?.episode.id ?? null)
+              : null
+          }
+          onTierChange={(episode, tier) =>
+            tierMutation.mutate({ episode, tier })
+          }
         />
       )}
 
-      {unpublishMutation.isError ? (
+      <div className="flex items-center justify-between text-sm text-text-secondary">
+        <span>
+          Page {data.page} of {totalPages} ({data.total} total)
+        </span>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+            disabled={data.page <= 1}
+            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            onClick={() => setPage((current) => current + 1)}
+            disabled={data.page >= totalPages}
+            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+
+      {transitionMutation.isError ? (
         <p role="alert" className="text-sm text-error">
-          Unpublish failed. Try again.
+          {transitionMutation.error instanceof ApiError
+            ? transitionMutation.error.message
+            : 'Publish/unpublish failed. Try again.'}
+        </p>
+      ) : null}
+      {tierMutation.isError ? (
+        <p role="alert" className="text-sm text-error">
+          {tierMutation.error instanceof ApiError
+            ? tierMutation.error.message
+            : 'Could not update the access tier. Try again.'}
         </p>
       ) : null}
 
-      <ManageMediaPanel
-        onMediaChanged={() =>
-          void queryClient.invalidateQueries({ queryKey: FEED_QUERY_KEY })
-        }
-      />
+      <ManageMediaPanel onMediaChanged={invalidateList} />
     </div>
   );
 }

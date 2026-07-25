@@ -6,17 +6,29 @@ export {
 export type { ApiRequestOptions } from './client';
 export { fetchWhoami, login, logout, refreshTokens } from './auth';
 export {
+  archiveSeries,
   createSeries,
-  SeriesApiNotImplementedError,
+  deleteSeries,
+  fetchSeriesById,
+  fetchSeriesList,
+  unarchiveSeries,
   updateSeries,
 } from './series';
-export type { SeriesFormInput } from './series';
-export { fetchAdminMedia, publishMedia, unpublishMedia } from './media';
+export type {
+  CreateSeriesInput,
+  ListSeriesParams,
+  UpdateSeriesInput,
+} from './series';
 export {
-  MediaMetadataApiNotImplementedError,
-  updateMediaMetadata,
-} from './media-metadata';
-export type { MediaMetadataFormInput } from './media-metadata';
+  fetchAdminMedia,
+  fetchAdminMediaList,
+  publishMedia,
+  unpublishMedia,
+  updateAccessTier,
+} from './media';
+export type { AdminMediaListFilters } from './media';
+export { updateMediaMetadata } from './media-metadata';
+export type { UpdateMediaMetadataInput } from './media-metadata';
 export { createMediaUpload } from './media-upload';
 export type { CreateMediaUploadInput } from './media-upload';
 export { fetchVideoFeed } from './videos';
@@ -24,6 +36,7 @@ export { ApiError, isApiErrorBody } from './errors';
 export type { ApiErrorBody } from './errors';
 export type {
   AdminMediaDto,
+  AdminMediaListResponseDto,
   AdminRoleStatusDto,
   AuthResponseDto,
   AuthUserDto,
@@ -32,5 +45,6 @@ export type {
   MediaAssetUploadResponseDto,
   MediaLifecycleState,
   PresignedUploadDto,
+  SeriesDto,
   VideoResponseDto,
 } from './types';

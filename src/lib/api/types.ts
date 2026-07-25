@@ -5,16 +5,16 @@
  * `short-drama-backend`; if a backend DTO changes, update the corresponding
  * shape here.
  *
- * Sources (backend repo):
+ * Sources (backend repo), current as of the frozen contract
+ * (`short-drama-backend/docs/admin-api-contract.md`, commit `1214f2c`, work
+ * unit 11F-5):
  *   - src/auth/auth.types.ts
  *   - src/admin/admin.types.ts
  *   - src/media/media.types.ts
  *   - src/media/media-lifecycle.types.ts
+ *   - src/series/series.types.ts
  *   - src/videos/video.types.ts
  *   - src/common/errors/app-error-code.ts
- *
- * Only endpoint-agnostic DTOs are seeded here for 11C-A1 (foundation). The
- * request bodies and endpoint-specific hooks land in A2+.
  */
 
 /* ---------------------------------------------------------------------------
@@ -89,6 +89,16 @@ export interface AdminMediaDto {
   durationSeconds: number | null;
   width: number | null;
   height: number | null;
+  /**
+   * Work units 11E-3/11F-4: the DB-backed per-episode access-tier override.
+   * `null` means "no override" — the backend falls back to the
+   * `episodeNumber > FREE_EPISODE_LIMIT` derivation
+   * (`src/lib/media/free-tier.ts`'s `resolveAccessTier`) — but every row is
+   * backfilled to a non-null value in normal operation. Exposed only here,
+   * never on the public `VideoResponseDto`. Settable via the real
+   * `PATCH /admin/media/:id/access-tier`.
+   */
+  accessTierOverride: 'free' | 'premium' | null;
 }
 
 export interface PresignedUploadDto {
@@ -107,14 +117,52 @@ export interface MediaAssetUploadResponseDto {
   upload: PresignedUploadDto;
 }
 
+/**
+ * Response of `GET /admin/media` (work unit 11E-1, filters extended in
+ * 11F-2): a paginated slice of the admin inventory, across ALL lifecycle
+ * states (draft/ready/published/unpublished/failed) — unlike the public
+ * feed, which only ever returns `published` rows.
+ */
+export interface AdminMediaListResponseDto {
+  items: AdminMediaDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/* ---------------------------------------------------------------------------
+ * Admin series  (src/series/series.types.ts)
+ * ------------------------------------------------------------------------- */
+
+/**
+ * The admin-facing view of a `Series` row (work unit 11E-4, extended in
+ * 11F-1). A lightweight, additive metadata table — purely optional
+ * annotation of an existing `Video.seriesId` grouping. Never exposed on the
+ * public feed.
+ */
+export interface SeriesDto {
+  id: string;
+  title: string;
+  coverImageKey: string | null;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+  /** `null` = active; an ISO 8601 timestamp = soft-archived at that time. */
+  archivedAt: string | null;
+}
+
 /* ---------------------------------------------------------------------------
  * Public videos  (src/videos/video.types.ts)
  * ------------------------------------------------------------------------- */
 
 /**
  * The public feed shape returned by `GET /videos/feed` and `GET /videos/:id`.
- * The admin series/episode views group published rows from this endpoint until
- * dedicated admin inventory endpoints exist (badged, gated to 11C-1+).
+ * As of Slice #4 (work unit 11F-6), the admin Series/Media pages source their
+ * data from the real `GET /admin/series` and `GET /admin/media` endpoints
+ * instead (those return ALL lifecycle states, not just `published`), so this
+ * type is not currently consumed by any admin UI surface — it remains here,
+ * typed and real (`src/lib/api/videos.ts`), as the public, unauthenticated
+ * feed contract.
  */
 export interface VideoResponseDto {
   id: string;
@@ -159,6 +207,13 @@ export type KnownApiErrorCode =
   | 'USER_NOT_FOUND'
   | 'INVALID_MEDIA_LIFECYCLE_TRANSITION'
   | 'ADMIN_ROLE_REQUIRED'
+  // Work unit 11F-1..11F-3 (Slice #4): series + media-metadata error codes.
+  | 'SERIES_NOT_FOUND'
+  | 'SERIES_ALREADY_EXISTS'
+  | 'SERIES_HAS_PUBLISHED_EPISODES'
+  | 'DUPLICATE_EPISODE_NUMBER'
+  | 'EMPTY_MEDIA_METADATA_UPDATE'
+  | 'EMPTY_SERIES_UPDATE'
   // Envelope codes the exception filter emits for non-AppException errors.
   | 'HTTP_ERROR'
   | 'INTERNAL_ERROR';

@@ -7,9 +7,8 @@ export interface NavItem {
 
 /**
  * Primary navigation entries for the authenticated shell (11C-A3). `/series`
- * (11C-A4) and `/media` (11C-A5) render real content grouped/listed from the
- * published-only `GET /videos/feed`, alongside badged contract-only surfaces
- * for backend endpoints that don't exist yet — see `AppRoutes.tsx`.
+ * and `/media` are both wired to real, admin-guarded backend endpoints as of
+ * Slice #4 (work unit 11F-6) — see `AppRoutes.tsx`.
  */
 export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Dashboard', end: true },

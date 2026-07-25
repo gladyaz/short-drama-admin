@@ -1,28 +1,25 @@
-import type { AdminSeriesSummary } from './group-videos';
-
-/** Sentinel category value meaning "no category filter applied". */
-export const ALL_CATEGORIES = 'all';
+import type { SeriesDto } from '../api';
 
 /**
- * Purely client-side search + category filter over an already-grouped series
- * list — there is no backend search endpoint. `query` matches (case
- * -insensitively, substring) against either the derived series title or its
- * `seriesId`.
+ * Purely client-side text search over the real `GET /admin/series` list —
+ * there is no `search` query param on that endpoint (see the frozen
+ * contract), so this stays client-side, matching (case-insensitively,
+ * substring) against either the series title or its id. `SeriesDto` has no
+ * `category` field (unlike the old client-derived `AdminSeriesSummary`), so
+ * there is no category filter here.
  */
 export function filterSeries(
-  series: readonly AdminSeriesSummary[],
+  series: readonly SeriesDto[],
   query: string,
-  category: string,
-): AdminSeriesSummary[] {
+): SeriesDto[] {
   const normalizedQuery = query.trim().toLowerCase();
+  if (normalizedQuery.length === 0) {
+    return [...series];
+  }
 
-  return series.filter((item) => {
-    const matchesQuery =
-      normalizedQuery.length === 0 ||
+  return series.filter(
+    (item) =>
       item.title.toLowerCase().includes(normalizedQuery) ||
-      item.id.toLowerCase().includes(normalizedQuery);
-    const matchesCategory =
-      category === ALL_CATEGORIES || item.category === category;
-    return matchesQuery && matchesCategory;
-  });
+      item.id.toLowerCase().includes(normalizedQuery),
+  );
 }

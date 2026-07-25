@@ -1,107 +1,176 @@
-import { fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setAccessTokenProvider, type SeriesDto } from '../../lib/api';
+import { ADMIN_ACCESS_TOKEN } from '../../test/handlers';
+import { server } from '../../test/server';
 import { SeriesForm } from './SeriesForm';
 
 /**
- * The Series create/edit form is CONTRACT-ONLY (11C-A4): the backend has no
- * series-CRUD endpoint. These tests assert the badge is visibly present and
- * that no interaction — including a direct, programmatic form submission
- * that bypasses the disabled submit button — can ever produce a fake
- * success or issue a real network request.
+ * The Series create/edit form is REAL as of Slice #4 (work unit 11F-6):
+ * `POST /admin/series` / `PATCH /admin/series/:id`. These tests render the
+ * form in isolation against MSW, mirroring `EpisodeUploadForm.test.tsx`'s
+ * pattern of registering the admin access token directly.
  */
-describe('SeriesForm (contract-only)', () => {
+
+const EXISTING_SERIES: SeriesDto = {
+  id: 'series-alpha',
+  title: 'Alpha Beginnings',
+  coverImageKey: null,
+  sortOrder: 0,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  archivedAt: null,
+};
+
+describe('SeriesForm (real, 11F-6)', () => {
+  beforeEach(() => {
+    setAccessTokenProvider(() => ADMIN_ACCESS_TOKEN);
+  });
+
   afterEach(() => {
+    setAccessTokenProvider(null);
     vi.restoreAllMocks();
   });
 
-  it('renders a "pending backend endpoint" badge explaining why the form cannot be submitted', () => {
-    render(<SeriesForm mode="create" onClose={() => {}} />);
+  it('creates a series via the real POST /admin/series and reports the result via onSaved', async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    server.use(
+      http.post('*/admin/series', async ({ request }) => {
+        capturedBody = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          {
+            id: 'series-new',
+            title: 'Brand New Series',
+            coverImageKey: null,
+            sortOrder: 0,
+            createdAt: '2026-07-25T00:00:00.000Z',
+            updatedAt: '2026-07-25T00:00:00.000Z',
+            archivedAt: null,
+          },
+          { status: 201 },
+        );
+      }),
+    );
+    const onSaved = vi.fn();
 
-    expect(screen.getByText(/pending backend endpoint/i)).toBeInTheDocument();
-    // Both the badge and the disabled submit button carry the same
-    // explanatory tooltip (belt-and-braces — badge for visibility, button
-    // title for the exact disabled control an operator would try to click).
-    expect(
-      screen.getAllByTitle(/series management has no backend endpoint yet/i),
-    ).toHaveLength(2);
-  });
+    render(<SeriesForm mode="create" onClose={() => {}} onSaved={onSaved} />);
 
-  it('disables the submit button so a normal click cannot submit the form', () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    render(<SeriesForm mode="create" onClose={() => {}} />);
-
-    const submitButton = screen.getByRole('button', {
-      name: /create series/i,
+    fireEvent.change(screen.getByLabelText(/series id/i), {
+      target: { value: 'series-new' },
     });
-    expect(submitButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/title/i), {
+      target: { value: 'Brand New Series' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create series/i }));
 
-    fireEvent.click(submitButton);
-
-    expect(screen.queryByText(/not available yet/i)).not.toBeInTheDocument();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(capturedBody).toMatchObject({
+      id: 'series-new',
+      title: 'Brand New Series',
+    });
+    expect(onSaved.mock.calls[0]?.[0]).toMatchObject({ id: 'series-new' });
   });
 
-  it('never fabricates success and never issues a network request even if the form is submitted directly (bypassing the disabled button)', async () => {
+  it('blocks submission with a client-side error when the id is blank on create, issuing no network request', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    render(<SeriesForm mode="create" onClose={() => {}} />);
+    render(<SeriesForm mode="create" onClose={() => {}} onSaved={() => {}} />);
 
     fireEvent.change(screen.getByLabelText(/title/i), {
-      target: { value: 'A Test Series' },
+      target: { value: 'Missing an id' },
     });
+    fireEvent.click(screen.getByRole('button', { name: /create series/i }));
 
-    const submitButton = screen.getByRole('button', {
-      name: /create series/i,
-    });
-    const form = submitButton.closest('form');
-    expect(form).not.toBeNull();
-
-    // Dispatch a real submit event directly on the form element, bypassing
-    // the browser's normal "disabled submit button blocks submission"
-    // behavior, to prove the handler itself is safe (defense in depth).
-    fireEvent.submit(form as HTMLFormElement);
-
-    expect(
-      await screen.findByText(/not available yet.*no backend endpoint/i),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/success/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/created/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      /series id is required/i,
+    );
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('pre-fills edit mode from the given series and still never fabricates success on a direct submit', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  it('surfaces a 409 duplicate-id conflict from the real backend as a clear inline message', async () => {
+    server.use(
+      http.post('*/admin/series', () =>
+        HttpResponse.json(
+          {
+            statusCode: 409,
+            code: 'SERIES_ALREADY_EXISTS',
+            message: 'A series with this id already exists',
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const onSaved = vi.fn();
+
+    render(<SeriesForm mode="create" onClose={() => {}} onSaved={onSaved} />);
+
+    fireEvent.change(screen.getByLabelText(/series id/i), {
+      target: { value: 'series-alpha' },
+    });
+    fireEvent.change(screen.getByLabelText(/title/i), {
+      target: { value: 'Duplicate' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /create series/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /already exists/i,
+    );
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('pre-fills edit mode from the given series, with the id fixed (not editable)', () => {
     render(
       <SeriesForm
         mode="edit"
-        series={{
-          id: 'series-alpha',
-          title: 'Alpha Beginnings',
-          category: 'Romance',
-          channelName: 'Channel A',
-          episodeCount: 3,
-        }}
+        series={EXISTING_SERIES}
         onClose={() => {}}
+        onSaved={() => {}}
       />,
     );
 
     expect(screen.getByLabelText(/title/i)).toHaveValue('Alpha Beginnings');
-    const submitButton = screen.getByRole('button', {
-      name: /save changes/i,
+    expect(screen.getByLabelText(/series id \(fixed\)/i)).toHaveValue(
+      'series-alpha',
+    );
+    expect(screen.getByLabelText(/series id \(fixed\)/i)).toBeDisabled();
+  });
+
+  it('edits a series via the real PATCH /admin/series/:id', async () => {
+    let capturedBody: Record<string, unknown> | undefined;
+    server.use(
+      http.patch('*/admin/series/series-alpha', async ({ request }) => {
+        capturedBody = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json(
+          { ...EXISTING_SERIES, title: 'Alpha Renamed' },
+          { status: 200 },
+        );
+      }),
+    );
+    const onSaved = vi.fn();
+
+    render(
+      <SeriesForm
+        mode="edit"
+        series={EXISTING_SERIES}
+        onClose={() => {}}
+        onSaved={onSaved}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/title/i), {
+      target: { value: 'Alpha Renamed' },
     });
-    expect(submitButton).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
 
-    const form = submitButton.closest('form');
-    fireEvent.submit(form as HTMLFormElement);
-
-    expect(
-      await screen.findByText(/not available yet.*no backend endpoint/i),
-    ).toBeInTheDocument();
-    expect(fetchSpy).not.toHaveBeenCalled();
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(capturedBody).toMatchObject({ title: 'Alpha Renamed' });
+    // id is immutable and must never be sent in the PATCH body.
+    expect(capturedBody).not.toHaveProperty('id');
   });
 
   it('invokes onClose when Cancel is clicked', () => {
     const onClose = vi.fn();
-    render(<SeriesForm mode="create" onClose={onClose} />);
+    render(<SeriesForm mode="create" onClose={onClose} onSaved={() => {}} />);
 
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
 

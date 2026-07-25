@@ -1,34 +1,55 @@
-import type { VideoResponseDto } from '../../lib/api';
-import { deriveEpisodeTier } from '../../lib/media/free-tier';
+import type { AdminMediaDto } from '../../lib/api';
+import { resolveAccessTier } from '../../lib/media/free-tier';
+import {
+  availableRealTransition,
+  type RealMediaTransition,
+} from '../../lib/media/lifecycle-transitions';
+import { AccessTierSelect } from './AccessTierSelect';
 import { LifecycleBadge } from './LifecycleBadge';
 import { TierBadge } from './TierBadge';
 
 interface EpisodeListProps {
-  episodes: readonly VideoResponseDto[];
-  /** Id of the episode currently being unpublished, to disable its row's action while the mutation is in flight. */
-  unpublishingId: string | null;
-  onUnpublish: (episode: VideoResponseDto) => void;
-  onEditMetadata: (episode: VideoResponseDto) => void;
+  episodes: readonly AdminMediaDto[];
+  /** Id of the episode currently being published/unpublished, to disable its row's transition button while the mutation is in flight. */
+  pendingTransitionId: string | null;
+  onTransition: (
+    episode: AdminMediaDto,
+    transition: RealMediaTransition,
+  ) => void;
+  onEditMetadata: (episode: AdminMediaDto) => void;
+  /** Id of the episode currently having its access tier updated. */
+  pendingTierId: string | null;
+  onTierChange: (
+    episode: AdminMediaDto,
+    tier: 'free' | 'premium' | null,
+  ) => void;
 }
 
+const TRANSITION_LABELS: Record<RealMediaTransition, string> = {
+  publish: 'Publish',
+  unpublish: 'Unpublish',
+};
+
 /**
- * The flat, per-episode list (11C-A5), sourced from the real, published-only
- * `GET /videos/feed`. Every row's lifecycle state is hardcoded to
- * `published` rather than read from the feed row, because
- * `VideoResponseDto` (the public feed shape) has no `lifecycleState`
- * field — every row the feed returns is published by construction (see
- * `VideosService`, backend). The Free/Premium column is a derived display
- * only (`src/lib/media/free-tier.ts`); it is never editable here.
+ * The admin inventory table — REAL as of Slice #4 (work unit 11F-6), sourced
+ * from `GET /admin/media` (ALL lifecycle states, unlike the old
+ * published-only `GET /videos/feed`). Each row's lifecycle state and access
+ * tier are the real `AdminMediaDto` values; the publish/unpublish action
+ * offered is whichever real transition (`availableRealTransition`) is valid
+ * from that row's current state, and the tier control writes the real
+ * `PATCH /admin/media/:id/access-tier`.
  */
 export function EpisodeList({
   episodes,
-  unpublishingId,
-  onUnpublish,
+  pendingTransitionId,
+  onTransition,
   onEditMetadata,
+  pendingTierId,
+  onTierChange,
 }: EpisodeListProps) {
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
-      <table className="w-full min-w-[640px] text-left text-sm">
+      <table className="w-full min-w-[720px] text-left text-sm">
         <thead>
           <tr className="border-b border-border bg-surface text-xs uppercase tracking-wide text-text-muted">
             <th scope="col" className="px-4 py-3 font-medium">
@@ -53,7 +74,10 @@ export function EpisodeList({
         </thead>
         <tbody>
           {episodes.map((episode) => {
-            const isUnpublishing = unpublishingId === episode.id;
+            const isTransitioning = pendingTransitionId === episode.id;
+            const isChangingTier = pendingTierId === episode.id;
+            const transition = availableRealTransition(episode.lifecycleState);
+
             return (
               <tr
                 key={episode.id}
@@ -69,21 +93,33 @@ export function EpisodeList({
                   {episode.category}
                 </td>
                 <td className="px-4 py-3">
-                  <LifecycleBadge state="published" />
+                  <LifecycleBadge state={episode.lifecycleState} />
                 </td>
                 <td className="px-4 py-3">
-                  <TierBadge tier={deriveEpisodeTier(episode.episodeNumber)} />
+                  <div className="flex flex-col items-start gap-1">
+                    <TierBadge tier={resolveAccessTier(episode)} />
+                    <AccessTierSelect
+                      episodeTitle={episode.title}
+                      value={episode.accessTierOverride}
+                      disabled={isChangingTier}
+                      onChange={(tier) => onTierChange(episode, tier)}
+                    />
+                  </div>
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onUnpublish(episode)}
-                      disabled={isUnpublishing}
-                      className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
-                    >
-                      {isUnpublishing ? 'Unpublishing…' : 'Unpublish'}
-                    </button>
+                    {transition ? (
+                      <button
+                        type="button"
+                        onClick={() => onTransition(episode, transition)}
+                        disabled={isTransitioning}
+                        className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {isTransitioning
+                          ? 'Working…'
+                          : TRANSITION_LABELS[transition]}
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => onEditMetadata(episode)}

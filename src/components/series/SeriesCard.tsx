@@ -1,19 +1,50 @@
-import type { AdminSeriesSummary } from '../../lib/series/group-videos';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import type { SeriesDto } from '../../lib/api';
 
 interface SeriesCardProps {
-  series: AdminSeriesSummary;
-  onEdit: (series: AdminSeriesSummary) => void;
+  series: SeriesDto;
+  onEdit: (series: SeriesDto) => void;
+  onArchive: (series: SeriesDto) => void;
+  onUnarchive: (series: SeriesDto) => void;
+  onDelete: (series: SeriesDto) => void;
+  isArchiving: boolean;
+  isUnarchiving: boolean;
+  isDeleting: boolean;
+  /** Set by the parent when the real `DELETE` was refused with 409 SERIES_HAS_PUBLISHED_EPISODES (or any other delete failure) for this series. */
+  deleteErrorMessage?: string;
 }
 
 /**
- * One series card in the Series list (11C-A4). There is no series-level
- * cover image concept on the backend, so the cover area always renders a
- * styled placeholder — never a fabricated image. The episode count and
- * status line both reflect published episodes only, since
- * `GET /videos/feed` never returns draft/unpublished/failed media.
+ * One series card in the Series list — REAL as of Slice #4 (work unit
+ * 11F-6), backed by `GET /admin/series`. There is no series-level cover
+ * *image URL* on the backend (only an opaque `coverImageKey`, no public CDN
+ * URL-building convention documented for it), so the cover area always
+ * renders a styled placeholder — never a fabricated image — and shows the
+ * raw key as text when present.
+ *
+ * Delete requires an explicit two-step in-place confirmation (never a native
+ * `window.confirm`, so it stays fully testable) before the real
+ * `DELETE /admin/series/:id` is called.
  */
-export function SeriesCard({ series, onEdit }: SeriesCardProps) {
-  const episodeLabel = series.episodeCount === 1 ? 'episode' : 'episodes';
+export function SeriesCard({
+  series,
+  onEdit,
+  onArchive,
+  onUnarchive,
+  onDelete,
+  isArchiving,
+  isUnarchiving,
+  isDeleting,
+  deleteErrorMessage,
+}: SeriesCardProps) {
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const isArchived = series.archivedAt !== null;
+
+  function handleConfirmDelete(): void {
+    setIsConfirmingDelete(false);
+    onDelete(series);
+  }
 
   return (
     <article className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface">
@@ -26,32 +57,103 @@ export function SeriesCard({ series, onEdit }: SeriesCardProps) {
 
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="min-w-0">
-          <h3 className="truncate text-base font-semibold text-text">
-            {series.title}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="truncate text-base font-semibold text-text">
+              {series.title}
+            </h3>
+            {isArchived ? (
+              <span className="inline-flex items-center rounded-full border border-warning/50 px-2 py-0.5 text-xs font-medium text-warning">
+                Archived
+              </span>
+            ) : null}
+          </div>
           <p className="truncate text-xs text-text-muted">ID: {series.id}</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-full border border-border px-2 py-0.5 text-text-secondary">
-            {series.category}
-          </span>
-          <span className="text-text-secondary">
-            {series.episodeCount} {episodeLabel}
-          </span>
-        </div>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-text-secondary">
+          <div>
+            <dt className="text-text-muted">Sort order</dt>
+            <dd>{series.sortOrder}</dd>
+          </div>
+          {series.coverImageKey ? (
+            <div className="col-span-2">
+              <dt className="text-text-muted">Cover key</dt>
+              <dd className="break-all">{series.coverImageKey}</dd>
+            </div>
+          ) : null}
+        </dl>
 
-        <p className="text-sm text-text-secondary">
-          {series.episodeCount} published {episodeLabel}
-        </p>
-
-        <button
-          type="button"
-          onClick={() => onEdit(series)}
-          className="mt-auto self-start rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
+        <Link
+          to={`/media?seriesId=${encodeURIComponent(series.id)}`}
+          className="text-sm font-medium text-primary hover:underline"
         >
-          Edit
-        </button>
+          View episodes
+        </Link>
+
+        {deleteErrorMessage ? (
+          <p role="alert" className="text-xs text-error">
+            {deleteErrorMessage}
+          </p>
+        ) : null}
+
+        <div className="mt-auto flex flex-wrap gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => onEdit(series)}
+            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
+          >
+            Edit
+          </button>
+
+          {isArchived ? (
+            <button
+              type="button"
+              onClick={() => onUnarchive(series)}
+              disabled={isUnarchiving}
+              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isUnarchiving ? 'Unarchiving…' : 'Unarchive'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onArchive(series)}
+              disabled={isArchiving}
+              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isArchiving ? 'Archiving…' : 'Archive'}
+            </button>
+          )}
+
+          {isConfirmingDelete ? (
+            <>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={isDeleting}
+                className="rounded-md border border-error/50 px-3 py-1.5 text-xs font-medium text-error transition-colors hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isDeleting ? 'Deleting…' : 'Confirm delete'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsConfirmingDelete(false)}
+                disabled={isDeleting}
+                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setIsConfirmingDelete(true)}
+              className="rounded-md border border-error/50 px-3 py-1.5 text-xs font-medium text-error transition-colors hover:bg-error/10"
+            >
+              Delete
+            </button>
+          )}
+        </div>
       </div>
     </article>
   );

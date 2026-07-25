@@ -1,59 +1,90 @@
 import { useState, type FormEvent } from 'react';
-import { createSeries, updateSeries } from '../../lib/api';
-import type { AdminSeriesSummary } from '../../lib/series/group-videos';
-import { ContractOnlyBadge } from '../ContractOnlyBadge';
+import {
+  ApiError,
+  createSeries,
+  updateSeries,
+  type SeriesDto,
+} from '../../lib/api';
 
 export interface SeriesFormValues {
+  id: string;
   title: string;
-  category: string;
-  channelName: string;
-  description: string;
+  coverImageKey: string;
+  sortOrder: string;
 }
 
-const EMPTY_VALUES: SeriesFormValues = {
-  title: '',
-  category: '',
-  channelName: '',
-  description: '',
-};
-
-const CONTRACT_DETAIL =
-  'Series management has no backend endpoint yet. This form is contract-only until a series-create/update API exists.';
-
-const NOT_AVAILABLE_NOTICE =
-  'Not available yet — there is no backend endpoint for series management. Nothing was saved.';
+function initialValues(series?: SeriesDto): SeriesFormValues {
+  if (!series) {
+    return { id: '', title: '', coverImageKey: '', sortOrder: '' };
+  }
+  return {
+    id: series.id,
+    title: series.title,
+    coverImageKey: series.coverImageKey ?? '',
+    sortOrder: String(series.sortOrder),
+  };
+}
 
 interface SeriesFormProps {
   mode: 'create' | 'edit';
   /** Required when `mode === 'edit'`, to pre-fill and to target `updateSeries`. */
-  series?: AdminSeriesSummary;
+  series?: SeriesDto;
   onClose: () => void;
+  /** Called with the created/updated row once the real backend call succeeds. */
+  onSaved: (series: SeriesDto) => void;
 }
 
 /**
- * Series create/edit form UI — CONTRACT-ONLY (11C-A4).
- *
- * The backend has no series-CRUD endpoint (see `DECISIONS.md`), so this form
- * is visibly badged via {@link ContractOnlyBadge} and its submit control is
- * disabled with an explanatory tooltip. The `onSubmit` handler is also
- * defensively wired to the contract-only `createSeries`/`updateSeries` seam
- * (`src/lib/api/series.ts`), which never issues a network request and always
- * rejects — so even a direct/programmatic form submission (bypassing the
- * disabled button) can only ever show a "not available" notice, never a
- * fabricated success.
+ * Validates the fields the form actually collects against the same
+ * constraints the backend DTOs apply (`CreateSeriesDto`/`UpdateSeriesDto`),
+ * so an obviously-invalid submission never reaches the network. The backend
+ * remains the source of truth — its own `400`/`409` responses are still
+ * surfaced (see `handleSubmit`) for anything this client-side check doesn't
+ * catch.
  */
-export function SeriesForm({ mode, series, onClose }: SeriesFormProps) {
-  const [values, setValues] = useState<SeriesFormValues>(
-    series
-      ? {
-          title: series.title,
-          category: series.category,
-          channelName: series.channelName,
-          description: '',
-        }
-      : EMPTY_VALUES,
-  );
-  const [notice, setNotice] = useState<string | null>(null);
+function validate(
+  mode: 'create' | 'edit',
+  values: SeriesFormValues,
+): string | null {
+  if (mode === 'create' && values.id.trim().length === 0) {
+    return 'Series ID is required.';
+  }
+  if (mode === 'create' && values.id.trim().length > 200) {
+    return 'Series ID must be 200 characters or fewer.';
+  }
+  if (values.title.trim().length === 0) {
+    return 'Title is required.';
+  }
+  if (values.title.trim().length > 200) {
+    return 'Title must be 200 characters or fewer.';
+  }
+  if (values.coverImageKey.trim().length > 500) {
+    return 'Cover image key must be 500 characters or fewer.';
+  }
+  if (values.sortOrder.trim().length > 0) {
+    const parsed = Number(values.sortOrder);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      return 'Sort order must be a whole number of 0 or greater.';
+    }
+  }
+  return null;
+}
+
+/**
+ * Series create/edit form — REAL as of Slice #4 (work unit 11F-6), against
+ * `POST /admin/series` / `PATCH /admin/series/:id`. A duplicate `id` on
+ * create surfaces the backend's `409 SERIES_ALREADY_EXISTS` as a clear
+ * inline message rather than a generic failure.
+ */
+export function SeriesForm({
+  mode,
+  series,
+  onClose,
+  onSaved,
+}: SeriesFormProps) {
+  const [values, setValues] = useState<SeriesFormValues>(initialValues(series));
+  const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   function handleChange<K extends keyof SeriesFormValues>(
     field: K,
@@ -66,17 +97,54 @@ export function SeriesForm({ mode, series, onClose }: SeriesFormProps) {
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
-    setNotice(null);
+    setError(null);
+
+    const validationError = validate(mode, values);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
+
+    const trimmedCover = values.coverImageKey.trim();
+    const trimmedSortOrder = values.sortOrder.trim();
+
+    setIsSaving(true);
     try {
-      if (mode === 'edit' && series) {
-        await updateSeries(series.id, values);
+      const result =
+        mode === 'edit' && series
+          ? await updateSeries(series.id, {
+              title: values.title.trim(),
+              coverImageKey: trimmedCover.length > 0 ? trimmedCover : undefined,
+              sortOrder:
+                trimmedSortOrder.length > 0
+                  ? Number(trimmedSortOrder)
+                  : undefined,
+            })
+          : await createSeries({
+              id: values.id.trim(),
+              title: values.title.trim(),
+              coverImageKey: trimmedCover.length > 0 ? trimmedCover : undefined,
+              sortOrder:
+                trimmedSortOrder.length > 0
+                  ? Number(trimmedSortOrder)
+                  : undefined,
+            });
+      onSaved(result);
+    } catch (submitError) {
+      if (
+        submitError instanceof ApiError &&
+        submitError.code === 'SERIES_ALREADY_EXISTS'
+      ) {
+        setError(
+          `A series with id "${values.id.trim()}" already exists. Choose a different id.`,
+        );
+      } else if (submitError instanceof ApiError) {
+        setError(submitError.message);
       } else {
-        await createSeries(values);
+        setError('Could not save the series. Try again.');
       }
-      // Unreachable today: the contract-only seam above always rejects, so
-      // this branch can never render a fabricated success message.
-    } catch {
-      setNotice(NOT_AVAILABLE_NOTICE);
+    } finally {
+      setIsSaving(false);
     }
   }
 
@@ -88,19 +156,43 @@ export function SeriesForm({ mode, series, onClose }: SeriesFormProps) {
     <div className="rounded-lg border border-border bg-surface p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-text">{heading}</h2>
-        <ContractOnlyBadge detail={CONTRACT_DETAIL} />
       </div>
-
-      <p className="mb-4 text-sm text-text-secondary">
-        Series management has no backend endpoint yet — the fields below are
-        illustrative only. Submitting will not create or update anything.
-      </p>
 
       <form
         onSubmit={(event) => void handleSubmit(event)}
         className="flex flex-col gap-4"
         noValidate
       >
+        {mode === 'create' ? (
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="series-id"
+              className="text-sm font-medium text-text"
+            >
+              Series ID
+            </label>
+            <input
+              id="series-id"
+              value={values.id}
+              onChange={(event) => handleChange('id', event.target.value)}
+              disabled={isSaving}
+              placeholder="series-104"
+              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            />
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-sm font-medium text-text">Series ID</span>
+            <input
+              value={values.id}
+              disabled
+              readOnly
+              aria-label="Series ID (fixed)"
+              className="rounded-md border border-border bg-background px-3 py-2 text-text-muted disabled:cursor-not-allowed"
+            />
+          </div>
+        )}
+
         <div className="flex flex-col gap-1.5">
           <label
             htmlFor="series-title"
@@ -112,78 +204,66 @@ export function SeriesForm({ mode, series, onClose }: SeriesFormProps) {
             id="series-title"
             value={values.title}
             onChange={(event) => handleChange('title', event.target.value)}
+            disabled={isSaving}
             className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
         <div className="flex flex-col gap-1.5">
           <label
-            htmlFor="series-category"
+            htmlFor="series-cover-image-key"
             className="text-sm font-medium text-text"
           >
-            Category
+            Cover image key (optional)
           </label>
           <input
-            id="series-category"
-            value={values.category}
-            onChange={(event) => handleChange('category', event.target.value)}
+            id="series-cover-image-key"
+            value={values.coverImageKey}
+            onChange={(event) =>
+              handleChange('coverImageKey', event.target.value)
+            }
+            disabled={isSaving}
+            placeholder="e.g. covers/series-104.jpg"
             className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
         <div className="flex flex-col gap-1.5">
           <label
-            htmlFor="series-channel"
+            htmlFor="series-sort-order"
             className="text-sm font-medium text-text"
           >
-            Channel name
+            Sort order (optional)
           </label>
           <input
-            id="series-channel"
-            value={values.channelName}
-            onChange={(event) =>
-              handleChange('channelName', event.target.value)
-            }
+            id="series-sort-order"
+            type="number"
+            min={0}
+            value={values.sortOrder}
+            onChange={(event) => handleChange('sortOrder', event.target.value)}
+            disabled={isSaving}
             className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="series-description"
-            className="text-sm font-medium text-text"
-          >
-            Description
-          </label>
-          <textarea
-            id="series-description"
-            value={values.description}
-            onChange={(event) =>
-              handleChange('description', event.target.value)
-            }
-            rows={3}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
-          />
-        </div>
-
-        {notice ? (
-          <p role="status" className="text-sm text-warning">
-            {notice}
+        {error ? (
+          <p role="alert" className="text-sm text-error">
+            {error}
           </p>
         ) : null}
 
         <div className="flex items-center gap-3">
           <button
             type="submit"
-            disabled
-            title={CONTRACT_DETAIL}
+            disabled={isSaving}
             className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {submitLabel}
+            {isSaving ? 'Saving…' : submitLabel}
           </button>
           <button
             type="button"
             onClick={onClose}
+            disabled={isSaving}
             className="rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
           >
             Cancel
