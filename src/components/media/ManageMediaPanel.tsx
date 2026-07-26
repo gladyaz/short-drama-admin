@@ -106,10 +106,10 @@ export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
         Manage media by ID
       </h2>
       <p className="mt-1 mb-4 max-w-2xl text-sm text-text-secondary">
-        The inventory table above already lists every lifecycle state — this
-        is a direct by-id lookup for when you already have a specific media
-        id (e.g. the id returned when a draft is created). Enter one below to
-        look it up and, if applicable, publish or unpublish it.
+        The inventory table above already lists every lifecycle state — this is
+        a direct by-id lookup for when you already have a specific media id
+        (e.g. the id returned when a draft is created). Enter one below to look
+        it up and, if applicable, publish or unpublish it.
       </p>
 
       <form
