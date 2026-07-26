@@ -170,3 +170,111 @@ describe('EpisodeUploadForm touch targets (11C-R3 fix cycle 1)', () => {
     );
   });
 });
+
+/**
+ * Mobile file selection (11C-R4): the native `<input type="file">` stays the
+ * only file-selection control (found via `getByLabelText`, exactly as the
+ * existing draft-create/upload-adapter suite already relies on) but gets a
+ * >=44px touch target, and — critically — must NEVER gain a `capture`
+ * attribute (which would force the camera and block Photo Library/Files) or
+ * `multiple` (this form only ever handles one file). A short hint confirms
+ * both Photos/Gallery and Files are usable sources.
+ */
+describe('EpisodeUploadForm mobile file selection (11C-R4)', () => {
+  beforeEach(() => {
+    setAccessTokenProvider(() => ADMIN_ACCESS_TOKEN);
+  });
+
+  afterEach(() => {
+    setAccessTokenProvider(null);
+    vi.restoreAllMocks();
+  });
+
+  it('the file input still accepts only mp4, and has neither `capture` nor `multiple`', () => {
+    render(<EpisodeUploadForm onClose={() => {}} />);
+
+    const fileInput = screen.getByLabelText(/video file/i);
+    expect(fileInput).toHaveAttribute('accept', 'video/mp4,.mp4');
+    expect(fileInput).not.toHaveAttribute('capture');
+    expect(fileInput).not.toHaveAttribute('multiple');
+  });
+
+  it('the file input carries a >=44px touch-target floor', () => {
+    render(<EpisodeUploadForm onClose={() => {}} />);
+
+    expect(screen.getByLabelText(/video file/i).className).toContain(
+      'min-h-11',
+    );
+  });
+
+  it('shows a hint that both Photos/Gallery and Files are valid sources', () => {
+    render(<EpisodeUploadForm onClose={() => {}} />);
+
+    expect(
+      screen.getByText(/choose an mp4 from your photos\/gallery or files/i),
+    ).toBeInTheDocument();
+  });
+
+  it('this remains the only file input in the form', () => {
+    const { container } = render(<EpisodeUploadForm onClose={() => {}} />);
+
+    expect(container.querySelectorAll('input[type="file"]')).toHaveLength(1);
+  });
+
+  it('rejecting an invalid file resets the native input value so re-picking the same file still fires onChange', () => {
+    render(<EpisodeUploadForm onClose={() => {}} />);
+
+    const fileInput = screen.getByLabelText(
+      /video file/i,
+    ) as HTMLInputElement;
+    fireEvent.change(fileInput, {
+      target: {
+        files: [new File(['x'], 'episode.mov', { type: 'video/quicktime' })],
+      },
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/only \.mp4/i);
+    expect(fileInput.value).toBe('');
+  });
+
+  it('duplicate submission is blocked while a draft is being created (input disabled)', async () => {
+    const adapter = new MockUploadAdapter({ steps: 4, stepDelayMs: 20 });
+    render(<EpisodeUploadForm onClose={() => {}} uploadAdapter={adapter} />);
+    selectValidFile();
+    fillRequiredMetadata();
+
+    const submitButton = screen.getByRole('button', {
+      name: /create draft & start upload/i,
+    });
+    fireEvent.click(submitButton);
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(/video file/i)).toBeDisabled(),
+    );
+  });
+
+  it('shows the "Byte upload is simulated" contract-only badge, and no success copy claims a real upload', async () => {
+    const adapter = new MockUploadAdapter({ steps: 1, stepDelayMs: 1 });
+    render(<EpisodeUploadForm onClose={() => {}} uploadAdapter={adapter} />);
+
+    expect(screen.getByText(/byte upload is simulated/i)).toBeInTheDocument();
+
+    selectValidFile();
+    fillRequiredMetadata();
+    fireEvent.click(
+      screen.getByRole('button', { name: /create draft & start upload/i }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          /draft created and the simulated byte transfer finished/i,
+        ),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/upload succeeded/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/upload complete\b/i),
+    ).not.toBeInTheDocument();
+  });
+});

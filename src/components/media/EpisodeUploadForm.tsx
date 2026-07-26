@@ -284,8 +284,11 @@ export function EpisodeUploadForm({
               accept="video/mp4,.mp4"
               onChange={handleFileChange}
               disabled={isCreatingDraft}
-              className="text-sm text-text file:mr-3 file:rounded-md file:border file:border-border file:bg-background file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-text hover:file:bg-surface-muted"
+              className="min-h-11 text-sm text-text file:mr-3 file:min-h-9 file:rounded-md file:border file:border-border file:bg-background file:px-4 file:py-2 file:text-sm file:font-medium file:text-text hover:file:bg-surface-muted"
             />
+            <p className="text-xs text-text-muted">
+              Choose an MP4 from your Photos/Gallery or Files.
+            </p>
             {file ? (
               <p className="text-xs text-text-muted">
                 {file.name} ({formatFileSize(file.size)})
