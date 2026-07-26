@@ -15,6 +15,8 @@ import {
   type UploadAdapter,
 } from '../../lib/upload/upload-adapter';
 import { ContractOnlyBadge } from '../ContractOnlyBadge';
+import { Button } from '../ui/Button';
+import { FormActionBar } from '../ui/FormActionBar';
 
 export interface EpisodeUploadFormValues {
   seriesId: string;
@@ -311,7 +313,7 @@ export function EpisodeUploadForm({
                   handleChange('seriesId', event.target.value)
                 }
                 disabled={isCreatingDraft}
-                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+                className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
               />
             </div>
 
@@ -331,7 +333,7 @@ export function EpisodeUploadForm({
                   handleChange('episodeNumber', event.target.value)
                 }
                 disabled={isCreatingDraft}
-                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+                className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
               />
             </div>
           </div>
@@ -348,7 +350,7 @@ export function EpisodeUploadForm({
               value={values.title}
               onChange={(event) => handleChange('title', event.target.value)}
               disabled={isCreatingDraft}
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
 
@@ -367,7 +369,7 @@ export function EpisodeUploadForm({
                   handleChange('channelName', event.target.value)
                 }
                 disabled={isCreatingDraft}
-                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+                className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
               />
             </div>
 
@@ -385,7 +387,7 @@ export function EpisodeUploadForm({
                   handleChange('category', event.target.value)
                 }
                 disabled={isCreatingDraft}
-                className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+                className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
               />
             </div>
           </div>
@@ -403,7 +405,7 @@ export function EpisodeUploadForm({
               onChange={(event) => handleChange('caption', event.target.value)}
               rows={3}
               disabled={isCreatingDraft}
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
 
@@ -421,7 +423,7 @@ export function EpisodeUploadForm({
                 handleChange('sourceLanguage', event.target.value)
               }
               disabled={isCreatingDraft}
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
 
@@ -452,24 +454,20 @@ export function EpisodeUploadForm({
             </p>
           ) : null}
 
-          <div className="flex items-center gap-3">
-            <button
+          <FormActionBar>
+            <Button
               type="submit"
+              variant="primary"
               disabled={isCreatingDraft}
-              className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
             >
               {isCreatingDraft
                 ? 'Creating draft…'
                 : 'Create draft & start upload'}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
-            >
+            </Button>
+            <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
-            </button>
-          </div>
+            </Button>
+          </FormActionBar>
         </form>
       ) : (
         <div className="flex flex-col gap-4">
@@ -502,13 +500,6 @@ export function EpisodeUploadForm({
               <p className="text-sm text-text-secondary">
                 Uploading (simulated)… {progress}%
               </p>
-              <button
-                type="button"
-                onClick={handleCancelUpload}
-                className="self-start rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
-              >
-                Cancel upload
-              </button>
             </div>
           ) : null}
 
@@ -519,44 +510,50 @@ export function EpisodeUploadForm({
           ) : null}
 
           {phase === 'cancelled' ? (
-            <div className="flex flex-col gap-2">
-              <p role="status" className="text-sm text-warning">
-                Upload cancelled — no bytes were transferred. The draft record
-                above still exists but has no simulated upload recorded against
-                it.
-              </p>
-              <button
-                type="button"
-                onClick={() => void handleRetry()}
-                className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover"
-              >
-                Retry upload
-              </button>
-            </div>
+            <p role="status" className="text-sm text-warning">
+              Upload cancelled — no bytes were transferred. The draft record
+              above still exists but has no simulated upload recorded against
+              it.
+            </p>
           ) : null}
 
           {phase === 'failed' ? (
-            <div className="flex flex-col gap-2">
-              <p role="alert" className="text-sm text-error">
-                Simulated upload failed — no bytes were transferred.
-              </p>
-              <button
-                type="button"
-                onClick={() => void handleRetry()}
-                className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover"
-              >
-                Retry upload
-              </button>
-            </div>
+            <p role="alert" className="text-sm text-error">
+              Simulated upload failed — no bytes were transferred.
+            </p>
           ) : null}
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="self-start rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
-          >
-            Close
-          </button>
+          {/* Every phase-specific action (Cancel upload / Retry upload) plus
+              the always-available Close share one action row — a single
+              `FormActionBar` (11C-R3), rather than a separate button
+              embedded in each phase's own block, so exactly one sticky
+              bottom bar appears on phone widths instead of several stacked
+              ones. */}
+          <FormActionBar>
+            {phase === 'uploading' ? (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={handleCancelUpload}
+              >
+                Cancel upload
+              </Button>
+            ) : null}
+
+            {phase === 'cancelled' || phase === 'failed' ? (
+              <Button
+                type="button"
+                variant="primary"
+                onClick={() => void handleRetry()}
+              >
+                Retry upload
+              </Button>
+            ) : null}
+
+            <Button type="button" variant="secondary" onClick={onClose}>
+              Close
+            </Button>
+          </FormActionBar>
         </div>
       )}
     </div>

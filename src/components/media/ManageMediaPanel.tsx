@@ -12,6 +12,8 @@ import {
 } from '../../lib/media/lifecycle-transitions';
 import { PageError } from '../PageError';
 import { PageLoading } from '../PageLoading';
+import { Button } from '../ui/Button';
+import { FormActionBar } from '../ui/FormActionBar';
 import { LifecycleBadge } from './LifecycleBadge';
 
 interface ManageMediaPanelProps {
@@ -124,14 +126,11 @@ export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
           value={idInput}
           onChange={(event) => setIdInput(event.target.value)}
           placeholder="media-…"
-          className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none sm:w-72"
+          className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none sm:w-72"
         />
-        <button
-          type="submit"
-          className="rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
-        >
+        <Button type="submit" variant="secondary">
           Look up
-        </button>
+        </Button>
       </form>
 
       <div className="mt-4">
@@ -216,19 +215,29 @@ export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
               </div>
             </dl>
 
+            {transitionMutation.isError ? (
+              <p role="alert" className="text-sm text-error">
+                {transitionMutation.error instanceof ApiError
+                  ? transitionMutation.error.message
+                  : 'The transition request failed.'}
+              </p>
+            ) : null}
+
             {transition ? (
-              <button
-                type="button"
-                onClick={() => transitionMutation.mutate(transition)}
-                disabled={transitionMutation.isPending}
-                className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {transitionMutation.isPending
-                  ? 'Working…'
-                  : transition === 'publish'
-                    ? 'Publish'
-                    : 'Unpublish'}
-              </button>
+              <FormActionBar>
+                <Button
+                  type="button"
+                  variant="primary"
+                  onClick={() => transitionMutation.mutate(transition)}
+                  disabled={transitionMutation.isPending}
+                >
+                  {transitionMutation.isPending
+                    ? 'Working…'
+                    : transition === 'publish'
+                      ? 'Publish'
+                      : 'Unpublish'}
+                </Button>
+              </FormActionBar>
             ) : (
               <p className="text-sm text-text-secondary">
                 No real transition is available from{' '}
@@ -238,14 +247,6 @@ export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
                 through this dashboard.
               </p>
             )}
-
-            {transitionMutation.isError ? (
-              <p role="alert" className="text-sm text-error">
-                {transitionMutation.error instanceof ApiError
-                  ? transitionMutation.error.message
-                  : 'The transition request failed.'}
-              </p>
-            ) : null}
           </div>
         ) : null}
       </div>

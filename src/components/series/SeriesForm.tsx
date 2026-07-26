@@ -5,6 +5,8 @@ import {
   updateSeries,
   type SeriesDto,
 } from '../../lib/api';
+import { Button } from '../ui/Button';
+import { FormActionBar } from '../ui/FormActionBar';
 
 export interface SeriesFormValues {
   id: string;
@@ -177,7 +179,7 @@ export function SeriesForm({
               onChange={(event) => handleChange('id', event.target.value)}
               disabled={isSaving}
               placeholder="series-104"
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
         ) : (
@@ -188,7 +190,7 @@ export function SeriesForm({
               disabled
               readOnly
               aria-label="Series ID (fixed)"
-              className="rounded-md border border-border bg-background px-3 py-2 text-text-muted disabled:cursor-not-allowed"
+              className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text-muted disabled:cursor-not-allowed"
             />
           </div>
         )}
@@ -205,7 +207,7 @@ export function SeriesForm({
             value={values.title}
             onChange={(event) => handleChange('title', event.target.value)}
             disabled={isSaving}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -224,7 +226,7 @@ export function SeriesForm({
             }
             disabled={isSaving}
             placeholder="e.g. covers/series-104.jpg"
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -242,7 +244,7 @@ export function SeriesForm({
             value={values.sortOrder}
             onChange={(event) => handleChange('sortOrder', event.target.value)}
             disabled={isSaving}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -252,23 +254,19 @@ export function SeriesForm({
           </p>
         ) : null}
 
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
-          >
+        <FormActionBar>
+          <Button type="submit" disabled={isSaving}>
             {isSaving ? 'Saving…' : submitLabel}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="secondary"
             onClick={onClose}
             disabled={isSaving}
-            className="rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
           >
             Cancel
-          </button>
-        </div>
+          </Button>
+        </FormActionBar>
       </form>
     </div>
   );

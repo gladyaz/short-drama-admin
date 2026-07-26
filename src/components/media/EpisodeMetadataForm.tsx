@@ -4,6 +4,8 @@ import {
   updateMediaMetadata,
   type AdminMediaDto,
 } from '../../lib/api';
+import { Button } from '../ui/Button';
+import { FormActionBar } from '../ui/FormActionBar';
 
 export interface EpisodeMetadataFormValues {
   title: string;
@@ -151,7 +153,7 @@ export function EpisodeMetadataForm({
               value={values.title}
               onChange={(event) => handleChange('title', event.target.value)}
               disabled={isSaving}
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
 
@@ -171,7 +173,7 @@ export function EpisodeMetadataForm({
                 handleChange('episodeNumber', event.target.value)
               }
               disabled={isSaving}
-              className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+              className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
             />
           </div>
         </div>
@@ -188,7 +190,7 @@ export function EpisodeMetadataForm({
             value={values.category}
             onChange={(event) => handleChange('category', event.target.value)}
             disabled={isSaving}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -206,7 +208,7 @@ export function EpisodeMetadataForm({
               handleChange('channelName', event.target.value)
             }
             disabled={isSaving}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -223,7 +225,7 @@ export function EpisodeMetadataForm({
             onChange={(event) => handleChange('caption', event.target.value)}
             rows={3}
             disabled={isSaving}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -241,7 +243,7 @@ export function EpisodeMetadataForm({
               handleChange('sourceLanguage', event.target.value)
             }
             disabled={isSaving}
-            className="rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
         </div>
 
@@ -267,23 +269,19 @@ export function EpisodeMetadataForm({
           </p>
         ) : null}
 
-        <div className="flex items-center gap-3">
-          <button
-            type="submit"
-            disabled={isSaving}
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-60"
-          >
+        <FormActionBar>
+          <Button type="submit" disabled={isSaving}>
             {isSaving ? 'Saving…' : 'Save changes'}
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="secondary"
             onClick={onClose}
             disabled={isSaving}
-            className="rounded-md border border-border px-4 py-2 text-sm font-medium text-text transition-colors hover:bg-surface-muted"
           >
             Cancel
-          </button>
-        </div>
+          </Button>
+        </FormActionBar>
       </form>
     </div>
   );
