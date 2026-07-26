@@ -29,13 +29,15 @@ function formatDetailValue(value: string | number | null): string {
 /**
  * "Manage media by ID" — REAL (11C-A5).
  *
- * Because there is no `GET /admin/media` list endpoint, this is the only way
- * to reach a specific media record directly by id — including draft/ready/
- * unpublished/failed records that never appear in the published-only
- * episode list above. Looks the record up via the real
- * `GET /admin/media/:id`, then offers whichever of the two real transition
- * routes (`POST /admin/media/:id/publish` or
- * `.../unpublish`) is valid for that record's current lifecycle state, per
+ * The real `GET /admin/media` inventory list (11F-6) already surfaces every
+ * lifecycle state on the Episodes/Media page above, so this panel is now a
+ * convenience: a direct by-id lookup/detail view for when an operator
+ * already has a specific id in hand (e.g. one just returned from creating a
+ * draft) and wants to jump straight to it instead of filtering the list.
+ * Looks the record up via the real `GET /admin/media/:id`, then offers
+ * whichever of the two real transition routes
+ * (`POST /admin/media/:id/publish` or `.../unpublish`) is valid for that
+ * record's current lifecycle state, per
  * `src/lib/media/lifecycle-transitions.ts`.
  */
 export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
@@ -104,10 +106,10 @@ export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
         Manage media by ID
       </h2>
       <p className="mt-1 mb-4 max-w-2xl text-sm text-text-secondary">
-        There is no admin media list endpoint yet, so a draft, ready,
-        unpublished, or failed record is only reachable directly by id (e.g. the
-        id returned when a draft is created). Enter one below to look it up and,
-        if applicable, publish or unpublish it.
+        The inventory table above already lists every lifecycle state — this
+        is a direct by-id lookup for when you already have a specific media
+        id (e.g. the id returned when a draft is created). Enter one below to
+        look it up and, if applicable, publish or unpublish it.
       </p>
 
       <form
