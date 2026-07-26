@@ -1,14 +1,18 @@
+import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { PHONE_ONLY_QUERY } from '../layout/breakpoints';
 import type { AdminMediaDto } from '../../lib/api';
-import { resolveAccessTier } from '../../lib/media/free-tier';
 import {
-  availableRealTransition,
-  type RealMediaTransition,
-} from '../../lib/media/lifecycle-transitions';
+  buildRowModel,
+  type EpisodeRowModel,
+} from '../../lib/media/episode-row-model';
+import type { RealMediaTransition } from '../../lib/media/lifecycle-transitions';
+import { Button } from '../ui/Button';
 import { AccessTierSelect } from './AccessTierSelect';
+import { EpisodeCard } from './EpisodeCard';
 import { LifecycleBadge } from './LifecycleBadge';
 import { TierBadge } from './TierBadge';
 
-interface EpisodeListProps {
+export interface EpisodeListProps {
   episodes: readonly AdminMediaDto[];
   /** Id of the episode currently being published/unpublished, to disable its row's transition button while the mutation is in flight. */
   pendingTransitionId: string | null;
@@ -30,14 +34,114 @@ const TRANSITION_LABELS: Record<RealMediaTransition, string> = {
   unpublish: 'Unpublish',
 };
 
+interface EpisodeRowActionsProps {
+  row: EpisodeRowModel;
+  /** `sm` in the table cell, `md` in the card — both already satisfy the
+   * `Button` primitive's 44px minimum touch target; only padding/font size
+   * differ. */
+  size: 'sm' | 'md';
+  onTransition: (
+    episode: AdminMediaDto,
+    transition: RealMediaTransition,
+  ) => void;
+  onEditMetadata: (episode: AdminMediaDto) => void;
+}
+
 /**
- * The admin inventory table — REAL as of Slice #4 (work unit 11F-6), sourced
+ * Publish/Unpublish + "Edit metadata" — the exact same two actions, wired to
+ * the exact same `onTransition`/`onEditMetadata` callbacks, in both the
+ * desktop table and the phone card list. This is the ONLY place either
+ * action is rendered, so the table and card variants can never drift apart
+ * in which transition they offer or what they call.
+ */
+export function EpisodeRowActions({
+  row,
+  size,
+  onTransition,
+  onEditMetadata,
+}: EpisodeRowActionsProps) {
+  const { episode, isTransitioning, transition } = row;
+
+  return (
+    <div className="flex flex-wrap gap-2">
+      {transition ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size={size}
+          onClick={() => onTransition(episode, transition)}
+          disabled={isTransitioning}
+        >
+          {isTransitioning ? 'Working…' : TRANSITION_LABELS[transition]}
+        </Button>
+      ) : null}
+      <Button
+        type="button"
+        variant="secondary"
+        size={size}
+        onClick={() => onEditMetadata(episode)}
+      >
+        Edit metadata
+      </Button>
+    </div>
+  );
+}
+
+interface EpisodeTierControlProps {
+  row: EpisodeRowModel;
+  onTierChange: (
+    episode: AdminMediaDto,
+    tier: 'free' | 'premium' | null,
+  ) => void;
+}
+
+/**
+ * `TierBadge` (effective, read-only) stacked over `AccessTierSelect` (the
+ * writable override) — the exact same pairing, wired to the exact same
+ * `onTierChange` callback, in both the table and the card list.
+ */
+export function EpisodeTierControl({
+  row,
+  onTierChange,
+}: EpisodeTierControlProps) {
+  const { episode, isChangingTier, effectiveTier } = row;
+
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <TierBadge tier={effectiveTier} />
+      <AccessTierSelect
+        episodeTitle={episode.title}
+        value={episode.accessTierOverride}
+        disabled={isChangingTier}
+        onChange={(tier) => onTierChange(episode, tier)}
+      />
+    </div>
+  );
+}
+
+/**
+ * The admin inventory list — REAL as of Slice #4 (work unit 11F-6), sourced
  * from `GET /admin/media` (ALL lifecycle states, unlike the old
  * published-only `GET /videos/feed`). Each row's lifecycle state and access
  * tier are the real `AdminMediaDto` values; the publish/unpublish action
  * offered is whichever real transition (`availableRealTransition`) is valid
  * from that row's current state, and the tier control writes the real
  * `PATCH /admin/media/:id/access-tier`.
+ *
+ * Responsive (11C-R2): below `md`, a real `<table>` forced to
+ * `min-w-[720px]` inside `overflow-x-auto` becomes a sideways-scroll strip on
+ * a phone — the Tier/Actions columns end up off-screen. `PHONE_ONLY_QUERY`
+ * (`(max-width: 767px)`, `useMediaQuery`) gates a stacked-card variant that
+ * replaces the table entirely below `md`, so every control is reachable
+ * without horizontal scroll. `PHONE_ONLY_QUERY` is a `max-width` query,
+ * deliberately NOT `SIDEBAR_PERSISTENT_QUERY`'s `min-width: 768px`: the
+ * `matchMedia` test shim evaluates every query to `matches: false` until a
+ * test opts into a simulated viewport via `setViewport`/`renderAtWidth`, so
+ * gating the phone branch on a query that is `false` by default keeps the
+ * DEFAULT (and every existing, viewport-agnostic) render on the table
+ * branch — gating on a `min-width` query instead would flip that default to
+ * cards and break every test that renders this list without picking a
+ * viewport.
  */
 export function EpisodeList({
   episodes,
@@ -47,6 +151,24 @@ export function EpisodeList({
   pendingTierId,
   onTierChange,
 }: EpisodeListProps) {
+  const isPhone = useMediaQuery(PHONE_ONLY_QUERY);
+
+  if (isPhone) {
+    return (
+      <div className="flex flex-col gap-3">
+        {episodes.map((episode) => (
+          <EpisodeCard
+            key={episode.id}
+            row={buildRowModel(episode, pendingTransitionId, pendingTierId)}
+            onTransition={onTransition}
+            onEditMetadata={onEditMetadata}
+            onTierChange={onTierChange}
+          />
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full min-w-[720px] text-left text-sm">
@@ -74,9 +196,11 @@ export function EpisodeList({
         </thead>
         <tbody>
           {episodes.map((episode) => {
-            const isTransitioning = pendingTransitionId === episode.id;
-            const isChangingTier = pendingTierId === episode.id;
-            const transition = availableRealTransition(episode.lifecycleState);
+            const row = buildRowModel(
+              episode,
+              pendingTransitionId,
+              pendingTierId,
+            );
 
             return (
               <tr
@@ -96,38 +220,15 @@ export function EpisodeList({
                   <LifecycleBadge state={episode.lifecycleState} />
                 </td>
                 <td className="px-4 py-3">
-                  <div className="flex flex-col items-start gap-1">
-                    <TierBadge tier={resolveAccessTier(episode)} />
-                    <AccessTierSelect
-                      episodeTitle={episode.title}
-                      value={episode.accessTierOverride}
-                      disabled={isChangingTier}
-                      onChange={(tier) => onTierChange(episode, tier)}
-                    />
-                  </div>
+                  <EpisodeTierControl row={row} onTierChange={onTierChange} />
                 </td>
                 <td className="px-4 py-3">
-                  <div className="flex flex-wrap gap-2">
-                    {transition ? (
-                      <button
-                        type="button"
-                        onClick={() => onTransition(episode, transition)}
-                        disabled={isTransitioning}
-                        className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {isTransitioning
-                          ? 'Working…'
-                          : TRANSITION_LABELS[transition]}
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => onEditMetadata(episode)}
-                      className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
-                    >
-                      Edit metadata
-                    </button>
-                  </div>
+                  <EpisodeRowActions
+                    row={row}
+                    size="sm"
+                    onTransition={onTransition}
+                    onEditMetadata={onEditMetadata}
+                  />
                 </td>
               </tr>
             );

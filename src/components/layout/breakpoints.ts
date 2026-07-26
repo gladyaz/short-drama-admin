@@ -12,3 +12,20 @@
  * assertable in tests, not just visually true in a real browser.
  */
 export const SIDEBAR_PERSISTENT_QUERY = '(min-width: 768px)';
+
+/**
+ * The complementary "phone-only" query for the same `md` (768px) boundary
+ * (11C-R2), for components that need to opt INTO a phone-specific layout
+ * (e.g. `EpisodeList`'s stacked-card variant) rather than opt into a
+ * persistent one. Deliberately phrased as `max-width: 767px` — one pixel
+ * below `SIDEBAR_PERSISTENT_QUERY`'s `768px` — rather than
+ * `not (min-width: 768px)`, because the `matchMedia` test shim
+ * (`src/test/matchMedia.ts`) only parses simple `min-width`/`max-width`
+ * queries. Just as important: every query evaluates to `matches: false`
+ * before a test calls `setViewport`, so gating a component's default render
+ * on THIS query (`isPhone`, default `false`) keeps that default render on
+ * the non-phone branch — the opposite of gating on
+ * `SIDEBAR_PERSISTENT_QUERY`, whose default-`false` `isPersistent` would
+ * make the default render the *drawer* branch instead.
+ */
+export const PHONE_ONLY_QUERY = '(max-width: 767px)';
