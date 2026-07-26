@@ -58,3 +58,42 @@ body {
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+
+/*
+ * Safe-area utilities (11C-R0 foundation).
+ *
+ * These map directly to `env(safe-area-inset-*)`, which the browser only
+ * populates on devices with a non-rectangular viewport (iOS notch/home
+ * indicator, Android display cutouts) — and only once `viewport-fit=cover`
+ * is set on the `<meta name="viewport">` tag in `index.html`. On every other
+ * device the `env()` value falls back to the provided `0px` default, so
+ * these utilities are always safe to apply and never add unwanted padding on
+ * a normal browser/desktop.
+ *
+ * Defined with Tailwind v4's `@utility` API (rather than `@layer utilities`)
+ * so each class participates in variants (`sm:pb-safe`, etc.) the same way a
+ * built-in utility would. Not yet consumed by any component — later 11C-R
+ * units (shell, forms, sticky action bars) wire these in.
+ */
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@utility pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@utility pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+@utility p-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
