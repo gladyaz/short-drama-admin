@@ -5,6 +5,7 @@ import {
   type AdminMediaDto,
   type PresignedUploadDto,
 } from '../../lib/api';
+import { ADMIN_ROLE, can } from '../../lib/auth/capabilities';
 import {
   formatFileSize,
   validateUploadFile,
@@ -71,6 +72,15 @@ interface EpisodeUploadFormProps {
    * (11B-3-real) would replace. Defaults to a fresh {@link MockUploadAdapter}.
    */
   uploadAdapter?: UploadAdapter;
+  /**
+   * The current session's `GET /admin/whoami` role (11C-R5), used to gate the
+   * "Create draft & start upload" submit behind `can('media:upload', role)`.
+   * Optional and defaults to `"admin"` so every existing render of this form
+   * (which never passed a role before this slice) keeps the submit visible,
+   * unchanged. The real caller (`MediaPage`) always passes the real
+   * `useAuth().role` — omitting it is a test-only convenience.
+   */
+  role?: string | null;
 }
 
 function validateMetadataValues(
@@ -118,10 +128,12 @@ function validateMetadataValues(
 export function EpisodeUploadForm({
   onClose,
   uploadAdapter,
+  role = ADMIN_ROLE,
 }: EpisodeUploadFormProps) {
   const adapterRef = useRef<UploadAdapter>(
     uploadAdapter ?? new MockUploadAdapter(),
   );
+  const canUpload = can('media:upload', role);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const [values, setValues] = useState<EpisodeUploadFormValues>(EMPTY_VALUES);
@@ -190,6 +202,12 @@ export function EpisodeUploadForm({
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> {
     event.preventDefault();
+    // Defense in depth: the submit button itself is already hidden when
+    // `!canUpload` (11C-R5), but a bare `<form>` can still fire `onSubmit`
+    // via Enter-in-a-text-field even with no submit button rendered.
+    if (!canUpload) {
+      return;
+    }
     setDraftError(null);
     setMetadataError(null);
 
@@ -458,15 +476,17 @@ export function EpisodeUploadForm({
           ) : null}
 
           <FormActionBar>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={isCreatingDraft}
-            >
-              {isCreatingDraft
-                ? 'Creating draft…'
-                : 'Create draft & start upload'}
-            </Button>
+            {canUpload ? (
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={isCreatingDraft}
+              >
+                {isCreatingDraft
+                  ? 'Creating draft…'
+                  : 'Create draft & start upload'}
+              </Button>
+            ) : null}
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>

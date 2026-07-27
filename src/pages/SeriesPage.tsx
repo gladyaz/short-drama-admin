@@ -5,6 +5,7 @@ import { PageLoading } from '../components/PageLoading';
 import { SeriesCard } from '../components/series/SeriesCard';
 import { SeriesFiltersBar } from '../components/series/SeriesFiltersBar';
 import { SeriesForm } from '../components/series/SeriesForm';
+import { useAuth } from '../context/AuthContext';
 import {
   ApiError,
   archiveSeries,
@@ -13,6 +14,7 @@ import {
   unarchiveSeries,
   type SeriesDto,
 } from '../lib/api';
+import { can } from '../lib/auth/capabilities';
 import { filterSeries } from '../lib/series/filter-series';
 
 const SERIES_LIST_QUERY_KEY = ['admin', 'series', 'list'] as const;
@@ -34,6 +36,7 @@ interface DeleteError {
  */
 export default function SeriesPage() {
   const queryClient = useQueryClient();
+  const { role } = useAuth();
   const [includeArchived, setIncludeArchived] = useState(false);
   const [query, setQuery] = useState('');
   const [formState, setFormState] = useState<FormState>(null);
@@ -133,13 +136,15 @@ export default function SeriesPage() {
           onIncludeArchivedChange={setIncludeArchived}
         />
 
-        <button
-          type="button"
-          onClick={() => setFormState({ mode: 'create' })}
-          className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover sm:self-auto"
-        >
-          New series
-        </button>
+        {can('series:create', role) ? (
+          <button
+            type="button"
+            onClick={() => setFormState({ mode: 'create' })}
+            className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover sm:self-auto"
+          >
+            New series
+          </button>
+        ) : null}
       </div>
 
       {formState ? (
@@ -163,6 +168,7 @@ export default function SeriesPage() {
             <SeriesCard
               key={series.id}
               series={series}
+              role={role}
               onEdit={(selected) =>
                 setFormState({ mode: 'edit', series: selected })
               }

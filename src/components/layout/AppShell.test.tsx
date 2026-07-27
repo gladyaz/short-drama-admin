@@ -18,6 +18,7 @@ function renderShell() {
     user: { id: 'user-1', email: 'admin@example.com' },
     isAuthenticated: true,
     isAdmin: true,
+    role: 'admin',
     login: vi.fn(),
     logout: vi.fn(),
   };

@@ -16,6 +16,16 @@ export interface AuthContextValue {
   isAuthenticated: boolean;
   /** Whether the current session's `GET /admin/whoami` role is `"admin"`. */
   isAdmin: boolean;
+  /**
+   * The raw `GET /admin/whoami` role string for the current session (11C-R5).
+   * `null` when unauthenticated, not-yet-resolved, or when `whoami` itself
+   * was refused with 403 (`AdminGuard` rejects a non-admin caller before any
+   * role is ever returned, so a non-admin caller's role is not observable
+   * through this client today — see `src/lib/auth/capabilities.ts`).
+   * `isAdmin` remains the authoritative admin check; `role` exists only to
+   * feed the dormant `can(action, role)` capability policy.
+   */
+  role: string | null;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }

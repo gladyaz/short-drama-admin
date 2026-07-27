@@ -6,6 +6,7 @@ import {
   publishMedia,
   unpublishMedia,
 } from '../../lib/api';
+import { ADMIN_ROLE, can } from '../../lib/auth/capabilities';
 import {
   availableRealTransition,
   type RealMediaTransition,
@@ -19,6 +20,15 @@ import { LifecycleBadge } from './LifecycleBadge';
 interface ManageMediaPanelProps {
   /** Called after a successful publish/unpublish so the caller can invalidate the episode feed query. */
   onMediaChanged?: () => void;
+  /**
+   * The current session's `GET /admin/whoami` role (11C-R5), used to gate the
+   * Publish/Unpublish transition button behind `can(...)`. Optional and
+   * defaults to `"admin"` so every existing render of this panel (which
+   * never passed a role before this slice) keeps the button visible,
+   * unchanged. The real caller (`MediaPage`) always passes the real
+   * `useAuth().role` — omitting it is a test-only convenience.
+   */
+  role?: string | null;
 }
 
 function formatDetailValue(value: string | number | null): string {
@@ -42,7 +52,10 @@ function formatDetailValue(value: string | number | null): string {
  * record's current lifecycle state, per
  * `src/lib/media/lifecycle-transitions.ts`.
  */
-export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
+export function ManageMediaPanel({
+  onMediaChanged,
+  role = ADMIN_ROLE,
+}: ManageMediaPanelProps) {
   const queryClient = useQueryClient();
   const [idInput, setIdInput] = useState('');
   const [lookupId, setLookupId] = useState<string | null>(null);
@@ -88,9 +101,19 @@ export function ManageMediaPanel({ onMediaChanged }: ManageMediaPanelProps) {
     setLookupId(trimmed);
   }
 
-  const transition = media
+  const rawTransition = media
     ? availableRealTransition(media.lifecycleState)
     : null;
+  const transitionAction =
+    rawTransition === 'publish'
+      ? 'media:publish'
+      : rawTransition === 'unpublish'
+        ? 'media:unpublish'
+        : null;
+  // Hidden entirely, not just disabled, when the current role lacks the
+  // relevant publish/unpublish capability (11C-R5).
+  const transition =
+    transitionAction && can(transitionAction, role) ? rawTransition : null;
   const errorDetail =
     error instanceof ApiError
       ? error.message

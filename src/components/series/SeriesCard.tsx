@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { SeriesDto } from '../../lib/api';
+import { ADMIN_ROLE, can } from '../../lib/auth/capabilities';
 
 interface SeriesCardProps {
   series: SeriesDto;
@@ -13,6 +14,15 @@ interface SeriesCardProps {
   isDeleting: boolean;
   /** Set by the parent when the real `DELETE` was refused with 409 SERIES_HAS_PUBLISHED_EPISODES (or any other delete failure) for this series. */
   deleteErrorMessage?: string;
+  /**
+   * The current session's `GET /admin/whoami` role (11C-R5), used to gate
+   * Edit/Archive/Delete behind `can(...)`. Optional and defaults to
+   * `"admin"` so every existing render of this card (which never passed a
+   * role before this slice) keeps showing every action, unchanged. The real
+   * caller (`SeriesPage`) always passes the real `useAuth().role` — omitting
+   * it is a test-only convenience.
+   */
+  role?: string | null;
 }
 
 /**
@@ -37,9 +47,13 @@ export function SeriesCard({
   isUnarchiving,
   isDeleting,
   deleteErrorMessage,
+  role = ADMIN_ROLE,
 }: SeriesCardProps) {
   const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
   const isArchived = series.archivedAt !== null;
+  const canEdit = can('series:edit', role);
+  const canArchive = can('series:archive', role);
+  const canDelete = can('series:delete', role);
 
   function handleConfirmDelete(): void {
     setIsConfirmingDelete(false);
@@ -97,62 +111,68 @@ export function SeriesCard({
         ) : null}
 
         <div className="mt-auto flex flex-wrap gap-2 pt-2">
-          <button
-            type="button"
-            onClick={() => onEdit(series)}
-            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
-          >
-            Edit
-          </button>
-
-          {isArchived ? (
+          {canEdit ? (
             <button
               type="button"
-              onClick={() => onUnarchive(series)}
-              disabled={isUnarchiving}
-              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={() => onEdit(series)}
+              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
             >
-              {isUnarchiving ? 'Unarchiving…' : 'Unarchive'}
+              Edit
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onArchive(series)}
-              disabled={isArchiving}
-              className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isArchiving ? 'Archiving…' : 'Archive'}
-            </button>
-          )}
+          ) : null}
 
-          {isConfirmingDelete ? (
-            <>
+          {canArchive ? (
+            isArchived ? (
               <button
                 type="button"
-                onClick={handleConfirmDelete}
-                disabled={isDeleting}
-                className="rounded-md border border-error/50 px-3 py-1.5 text-xs font-medium text-error transition-colors hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-60"
+                onClick={() => onUnarchive(series)}
+                disabled={isUnarchiving}
+                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {isDeleting ? 'Deleting…' : 'Confirm delete'}
+                {isUnarchiving ? 'Unarchiving…' : 'Unarchive'}
               </button>
+            ) : (
               <button
                 type="button"
-                onClick={() => setIsConfirmingDelete(false)}
-                disabled={isDeleting}
-                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
+                onClick={() => onArchive(series)}
+                disabled={isArchiving}
+                className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
               >
-                Cancel
+                {isArchiving ? 'Archiving…' : 'Archive'}
               </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setIsConfirmingDelete(true)}
-              className="rounded-md border border-error/50 px-3 py-1.5 text-xs font-medium text-error transition-colors hover:bg-error/10"
-            >
-              Delete
-            </button>
-          )}
+            )
+          ) : null}
+
+          {canDelete ? (
+            isConfirmingDelete ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  disabled={isDeleting}
+                  className="rounded-md border border-error/50 px-3 py-1.5 text-xs font-medium text-error transition-colors hover:bg-error/10 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isDeleting ? 'Deleting…' : 'Confirm delete'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsConfirmingDelete(false)}
+                  disabled={isDeleting}
+                  className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-text transition-colors hover:bg-surface-muted"
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsConfirmingDelete(true)}
+                className="rounded-md border border-error/50 px-3 py-1.5 text-xs font-medium text-error transition-colors hover:bg-error/10"
+              >
+                Delete
+              </button>
+            )
+          ) : null}
         </div>
       </div>
     </article>

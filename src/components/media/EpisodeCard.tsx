@@ -15,6 +15,8 @@ interface EpisodeCardProps {
     episode: AdminMediaDto,
     tier: 'free' | 'premium' | null,
   ) => void;
+  /** Forwarded to `EpisodeRowActions`/`EpisodeTierControl` — see `EpisodeListProps.role`'s doc (11C-R5). */
+  role?: string | null;
 }
 
 /**
@@ -35,6 +37,7 @@ export function EpisodeCard({
   onTransition,
   onEditMetadata,
   onTierChange,
+  role,
 }: EpisodeCardProps) {
   const { episode } = row;
 
@@ -55,11 +58,12 @@ export function EpisodeCard({
         <LifecycleBadge state={episode.lifecycleState} />
       </div>
 
-      <EpisodeTierControl row={row} onTierChange={onTierChange} />
+      <EpisodeTierControl row={row} onTierChange={onTierChange} role={role} />
 
       <EpisodeRowActions
         row={row}
         size="md"
+        role={role}
         onTransition={onTransition}
         onEditMetadata={onEditMetadata}
       />

@@ -1,6 +1,7 @@
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { PHONE_ONLY_QUERY } from '../layout/breakpoints';
 import type { AdminMediaDto } from '../../lib/api';
+import { ADMIN_ROLE, can } from '../../lib/auth/capabilities';
 import {
   buildRowModel,
   type EpisodeRowModel,
@@ -27,11 +28,25 @@ export interface EpisodeListProps {
     episode: AdminMediaDto,
     tier: 'free' | 'premium' | null,
   ) => void;
+  /**
+   * The current session's `GET /admin/whoami` role (11C-R5), used to gate
+   * Publish/Unpublish/Edit metadata/the tier control behind `can(...)`.
+   * Optional and defaults to `"admin"` so every existing render of this list
+   * (which never passed a role before this slice) keeps showing every
+   * action, unchanged. The real caller (`MediaPage`) always passes the real
+   * `useAuth().role` — omitting it is a test-only convenience.
+   */
+  role?: string | null;
 }
 
 const TRANSITION_LABELS: Record<RealMediaTransition, string> = {
   publish: 'Publish',
   unpublish: 'Unpublish',
+};
+
+const TRANSITION_ACTIONS: Record<RealMediaTransition, 'media:publish' | 'media:unpublish'> = {
+  publish: 'media:publish',
+  unpublish: 'media:unpublish',
 };
 
 interface EpisodeRowActionsProps {
@@ -45,6 +60,8 @@ interface EpisodeRowActionsProps {
     transition: RealMediaTransition,
   ) => void;
   onEditMetadata: (episode: AdminMediaDto) => void;
+  /** See `EpisodeListProps.role`'s doc — same default/rationale. */
+  role?: string | null;
 }
 
 /**
@@ -52,19 +69,24 @@ interface EpisodeRowActionsProps {
  * the exact same `onTransition`/`onEditMetadata` callbacks, in both the
  * desktop table and the phone card list. This is the ONLY place either
  * action is rendered, so the table and card variants can never drift apart
- * in which transition they offer or what they call.
+ * in which transition they offer or what they call. Each action is
+ * additionally gated behind `can(...)` (11C-R5) — hidden entirely, not just
+ * disabled, when the current role lacks it.
  */
 export function EpisodeRowActions({
   row,
   size,
   onTransition,
   onEditMetadata,
+  role = ADMIN_ROLE,
 }: EpisodeRowActionsProps) {
   const { episode, isTransitioning, transition } = row;
+  const canTransition = transition ? can(TRANSITION_ACTIONS[transition], role) : false;
+  const canEdit = can('media:edit', role);
 
   return (
     <div className="flex flex-wrap gap-2">
-      {transition ? (
+      {transition && canTransition ? (
         <Button
           type="button"
           variant="secondary"
@@ -75,14 +97,16 @@ export function EpisodeRowActions({
           {isTransitioning ? 'Working…' : TRANSITION_LABELS[transition]}
         </Button>
       ) : null}
-      <Button
-        type="button"
-        variant="secondary"
-        size={size}
-        onClick={() => onEditMetadata(episode)}
-      >
-        Edit metadata
-      </Button>
+      {canEdit ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size={size}
+          onClick={() => onEditMetadata(episode)}
+        >
+          Edit metadata
+        </Button>
+      ) : null}
     </div>
   );
 }
@@ -93,28 +117,35 @@ interface EpisodeTierControlProps {
     episode: AdminMediaDto,
     tier: 'free' | 'premium' | null,
   ) => void;
+  /** See `EpisodeListProps.role`'s doc — same default/rationale. */
+  role?: string | null;
 }
 
 /**
- * `TierBadge` (effective, read-only) stacked over `AccessTierSelect` (the
- * writable override) — the exact same pairing, wired to the exact same
- * `onTierChange` callback, in both the table and the card list.
+ * `TierBadge` (effective, read-only — always shown, since it's informational
+ * rather than a write action) stacked over `AccessTierSelect` (the writable
+ * override, gated behind `can('media:setTier', role)`, 11C-R5) — the exact
+ * same pairing, wired to the exact same `onTierChange` callback, in both the
+ * table and the card list.
  */
 export function EpisodeTierControl({
   row,
   onTierChange,
+  role = ADMIN_ROLE,
 }: EpisodeTierControlProps) {
   const { episode, isChangingTier, effectiveTier } = row;
 
   return (
     <div className="flex flex-col items-start gap-1">
       <TierBadge tier={effectiveTier} />
-      <AccessTierSelect
-        episodeTitle={episode.title}
-        value={episode.accessTierOverride}
-        disabled={isChangingTier}
-        onChange={(tier) => onTierChange(episode, tier)}
-      />
+      {can('media:setTier', role) ? (
+        <AccessTierSelect
+          episodeTitle={episode.title}
+          value={episode.accessTierOverride}
+          disabled={isChangingTier}
+          onChange={(tier) => onTierChange(episode, tier)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -150,6 +181,7 @@ export function EpisodeList({
   onEditMetadata,
   pendingTierId,
   onTierChange,
+  role = ADMIN_ROLE,
 }: EpisodeListProps) {
   const isPhone = useMediaQuery(PHONE_ONLY_QUERY);
 
@@ -163,6 +195,7 @@ export function EpisodeList({
             onTransition={onTransition}
             onEditMetadata={onEditMetadata}
             onTierChange={onTierChange}
+            role={role}
           />
         ))}
       </div>
@@ -220,12 +253,17 @@ export function EpisodeList({
                   <LifecycleBadge state={episode.lifecycleState} />
                 </td>
                 <td className="px-4 py-3">
-                  <EpisodeTierControl row={row} onTierChange={onTierChange} />
+                  <EpisodeTierControl
+                    row={row}
+                    onTierChange={onTierChange}
+                    role={role}
+                  />
                 </td>
                 <td className="px-4 py-3">
                   <EpisodeRowActions
                     row={row}
                     size="sm"
+                    role={role}
                     onTransition={onTransition}
                     onEditMetadata={onEditMetadata}
                   />

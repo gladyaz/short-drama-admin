@@ -32,20 +32,31 @@ import {
 const ADMIN_ROLE = 'admin';
 const HTTP_FORBIDDEN = 403;
 
+/** The two pieces of session state `GET /admin/whoami` resolves (11C-R5). */
+interface AdminRoleResolution {
+  isAdmin: boolean;
+  /** The raw whoami role string, or `null` when it was refused (403) — see `AuthContextValue.role`'s doc for why a refusal never carries a role. */
+  role: string | null;
+}
+
 /**
  * Resolves whether the currently-authenticated caller has the admin role, via
- * `GET /admin/whoami`. A 403 (`AdminGuard` rejecting a non-admin token) is a
- * normal, expected outcome here — not an error — so it resolves `false`
- * rather than throwing. Any other failure (network error, unexpected 401,
- * 5xx) is rethrown so the caller can decide how to handle it.
+ * `GET /admin/whoami`, and captures the raw role string alongside it
+ * (11C-R5's `role`, consumed by the dormant `can(action, role)` capability
+ * policy). A 403 (`AdminGuard` rejecting a non-admin token) is a normal,
+ * expected outcome here — not an error — so it resolves `{ isAdmin: false,
+ * role: null }` rather than throwing: `AdminGuard` rejects before its
+ * handler ever runs, so no role is actually returned to the client in that
+ * case. Any other failure (network error, unexpected 401, 5xx) is rethrown
+ * so the caller can decide how to handle it.
  */
-async function resolveIsAdmin(): Promise<boolean> {
+async function resolveAdminRole(): Promise<AdminRoleResolution> {
   try {
     const status = await fetchWhoami();
-    return status.role === ADMIN_ROLE;
+    return { isAdmin: status.role === ADMIN_ROLE, role: status.role };
   } catch (error) {
     if (error instanceof ApiError && error.status === HTTP_FORBIDDEN) {
-      return false;
+      return { isAdmin: false, role: null };
     }
     throw error;
   }
@@ -73,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('loading');
   const [user, setUser] = useState<AuthUserDto | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [role, setRole] = useState<string | null>(null);
 
   const refreshInFlightRef = useRef<Promise<boolean> | null>(null);
 
@@ -85,6 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearTokens();
     setUser(null);
     setIsAdmin(false);
+    setRole(null);
   }, []);
 
   /**
@@ -143,8 +156,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (refreshed) {
         try {
-          const admin = await resolveIsAdmin();
-          if (!cancelled) setIsAdmin(admin);
+          const resolution = await resolveAdminRole();
+          if (!cancelled) {
+            setIsAdmin(resolution.isAdmin);
+            setRole(resolution.role);
+          }
         } catch {
           if (!cancelled) dropSession();
         }
@@ -171,8 +187,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(response.user);
 
       try {
-        const admin = await resolveIsAdmin();
-        setIsAdmin(admin);
+        const resolution = await resolveAdminRole();
+        setIsAdmin(resolution.isAdmin);
+        setRole(resolution.role);
       } catch (error) {
         // Whoami failing right after a freshly-issued token is unexpected;
         // don't leave a half-established session around — fail the login.
@@ -203,10 +220,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user,
       isAuthenticated: user !== null,
       isAdmin,
+      role,
       login,
       logout,
     }),
-    [status, user, isAdmin, login, logout],
+    [status, user, isAdmin, role, login, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

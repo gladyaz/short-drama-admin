@@ -13,6 +13,7 @@ import { ManageMediaPanel } from '../components/media/ManageMediaPanel';
 import { MediaFiltersBar } from '../components/media/MediaFiltersBar';
 import { PageError } from '../components/PageError';
 import { PageLoading } from '../components/PageLoading';
+import { useAuth } from '../context/AuthContext';
 import {
   ApiError,
   fetchAdminMediaList,
@@ -21,6 +22,7 @@ import {
   updateAccessTier,
   type AdminMediaDto,
 } from '../lib/api';
+import { can } from '../lib/auth/capabilities';
 import type { RealMediaTransition } from '../lib/media/lifecycle-transitions';
 import {
   EMPTY_MEDIA_FILTERS,
@@ -66,6 +68,7 @@ interface TierVariables {
 export default function MediaPage() {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
+  const { role } = useAuth();
 
   const [filters, setFilters] = useState<MediaFiltersState>(() => ({
     ...EMPTY_MEDIA_FILTERS,
@@ -146,13 +149,15 @@ export default function MediaPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <MediaFiltersBar filters={filters} onChange={handleFiltersChange} />
 
-        <button
-          type="button"
-          onClick={() => setShowUploadForm(true)}
-          className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover sm:self-auto"
-        >
-          New episode
-        </button>
+        {can('media:upload', role) ? (
+          <button
+            type="button"
+            onClick={() => setShowUploadForm(true)}
+            className="self-start rounded-md bg-primary px-4 py-2 text-sm font-semibold text-text transition-colors hover:bg-primary-hover sm:self-auto"
+          >
+            New episode
+          </button>
+        ) : null}
       </div>
 
       {showUploadForm ? (
@@ -161,6 +166,7 @@ export default function MediaPage() {
             setShowUploadForm(false);
             invalidateList();
           }}
+          role={role}
         />
       ) : null}
 
@@ -182,6 +188,7 @@ export default function MediaPage() {
       ) : (
         <EpisodeList
           episodes={data.items}
+          role={role}
           pendingTransitionId={
             transitionMutation.isPending
               ? (transitionMutation.variables?.episode.id ?? null)
@@ -241,7 +248,7 @@ export default function MediaPage() {
         </p>
       ) : null}
 
-      <ManageMediaPanel onMediaChanged={invalidateList} />
+      <ManageMediaPanel onMediaChanged={invalidateList} role={role} />
     </div>
   );
 }
