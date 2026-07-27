@@ -14,7 +14,9 @@ management, the media inventory list (with search/status/tier/category
 filters), metadata editing, and the per-episode Free/Premium override are all
 REAL as of work unit 11F-6. Real R2 object storage does not exist yet — the
 byte-upload transfer stays mocked, and the sections below are explicit about
-what is genuinely wired versus still mocked/gated.
+what is genuinely wired versus still mocked/gated. As of the Phase 11C-R
+Responsive-Mobile Hardening slice (11C-R0..R6), the dashboard is also fully
+usable from mobile browsers — see "Responsive / mobile" below.
 
 ## Stack
 
@@ -130,10 +132,95 @@ data from the admin-guarded endpoints above instead of the public feed.
 
 | UI surface | File(s) | Why it stays mocked |
 |---|---|---|
-| Byte upload transfer to the presigned URL | `src/lib/upload/upload-adapter.ts`, `src/components/media/EpisodeUploadForm.tsx` | Badged "Byte upload is simulated" (`ContractOnlyBadge`). `POST /admin/media` (draft-create) is real; the actual PUT of file bytes, `POST /admin/media/:id/complete-upload`, thumbnail ingestion, and live-stream cutover to R2 all require a real R2 bucket that does not exist in this credential-free slice (see the frozen contract's "Explicitly still GATED" section) |
+| Byte upload transfer to the presigned URL | `src/lib/upload/upload-adapter.ts`, `src/components/media/EpisodeUploadForm.tsx` | Badged "Byte upload is simulated" (`ContractOnlyBadge`). `POST /admin/media` (draft-create) is real; the actual PUT of file bytes, `POST /admin/media/:id/complete-upload`, thumbnail ingestion, and live-stream cutover to R2 all require a real R2 bucket that does not exist in this credential-free slice (see the frozen contract's "Explicitly still GATED" section). Mobile file selection (11C-R4, see "Responsive / mobile" below) changed how the file is picked, not how it's transferred — still `MockUploadAdapter` |
+| `SOCIAL_MEDIA_OPERATOR_ROLE` capability gating | `src/lib/auth/capabilities.ts` | Dormant UI scaffolding only (11C-R5). Not a real backend role — `AdminGuard` only ever grants `"admin"` today, and `RequireAdmin` still admits admins only. A functional operator role requires a separate backend work unit before this becomes reachable by a real, distinct non-admin caller |
 
 Every other admin-dashboard surface listed in the Phase 11C proposal is now
-wired to a real endpoint (a) above.
+wired to a real endpoint (a) above. **Responsive/mobile hardening itself
+(navigation, touch targets, safe-area handling, inventory/forms/filters
+layout, mobile file selection UX) is DONE** as of 11C-R0..R6 — it is UI/UX
+work on top of the endpoints above, not a new endpoint dependency, so it
+doesn't change which calls are real vs. mocked.
+
+## Responsive / mobile
+
+Phase 11C-R (Responsive-Mobile Hardening, work units 11C-R0..R6) made the
+admin dashboard fully usable from mobile browsers, so the Social Media
+Operations team can operate it without a separate mobile admin app. This is
+mobile-first web hardening of the existing React/Tailwind app, not a native
+app or a separate mobile client.
+
+- **Navigation.** `AppShell`/`Sidebar`/`Header` (`src/components/layout/`)
+  render a persistent left sidebar from the `md` breakpoint (768px, Tailwind's
+  unmodified default — see `src/components/layout/breakpoints.ts`), and an
+  off-canvas drawer below it. The drawer has real dialog a11y: `role="dialog"`
+  + `aria-modal`, focus moves into it on open, `Tab`/`Shift+Tab` are trapped
+  inside it, and `Esc` closes it — all of that applies only below `md`; at
+  `md`+ the sidebar renders as a static, non-dialog column, identical in
+  substance to the pre-11C-R shell.
+- **iOS safe-area handling.** `index.html`'s viewport meta tag sets
+  `viewport-fit=cover`; `src/styles/global.css` defines `pt-safe`/`pr-safe`/
+  `pb-safe`/`pl-safe`/`p-safe` utilities mapped to `env(safe-area-inset-*)`
+  (falling back to `0px` on any non-notched device, so they never add
+  unwanted padding elsewhere). `Header` and `AppShell`'s `<main>` apply these
+  so header content and page content clear the iOS notch/home indicator and
+  Android display cutouts.
+- **Touch targets.** The shared `Button`/`IconButton` primitive
+  (`src/components/ui/Button.tsx`) enforces a `min-h-11`/`min-w-11` (≥44px)
+  minimum, matching WCAG 2.5.5. Every interactive control this slice touched
+  (nav toggle, logout, form actions, row actions) goes through this
+  primitive rather than a one-off styled `<button>`.
+- **Media inventory.** `EpisodeList` (`src/components/media/EpisodeList.tsx`)
+  renders a real `<table>` at `md`+ (unchanged from before this slice) and a
+  stacked-card/list variant below `md`, so every row action stays reachable
+  without sideways scrolling on a phone-width screen.
+- **Forms.** `SeriesForm` and `EpisodeMetadataForm` lay out in a single
+  column below `sm`. Their primary action row (Save/Cancel,
+  Publish/Unpublish, Create draft/Cancel/Retry-upload), plus
+  `EpisodeUploadForm`'s and `ManageMediaPanel`'s, are wrapped in the shared
+  `FormActionBar` (`src/components/ui/FormActionBar.tsx`), which becomes a
+  sticky, safe-area-padded bottom action bar on phone widths and stays in its
+  normal inline position at `sm`/`md`+.
+- **Filters/toolbars.** `MediaFiltersBar` and `SeriesFiltersBar` collapse
+  behind a "Show filters" disclosure toggle below `md`; at `md`+ (and in any
+  test that never picks a simulated viewport) they render expanded, exactly
+  as before this slice.
+- **Mobile file selection.** `EpisodeUploadForm`'s file input accepts
+  `video/mp4,.mp4` with no `capture` attribute and no `multiple` attribute,
+  so a phone browser offers its normal "Photos/Gallery" or "Files" picker
+  sheet for a single MP4 rather than forcing the device camera. This only
+  changes how a file is *selected* — the byte transfer that follows is still
+  `MockUploadAdapter` (see "What is mocked" above); no real bytes are ever
+  sent to R2 or to the backend from this form, on mobile or desktop.
+- **Role-aware UX scaffolding.** `src/lib/auth/capabilities.ts` exports
+  `can(action, role)`, a single pure policy table, plus a `useCan` hook for
+  components inside `AuthProvider`. Today the only role the real backend ever
+  grants is `"admin"` (`GET /admin/whoami`), for which `can()` returns `true`
+  for every action, so this is a zero-behavior-change addition in production.
+  A second role, `SOCIAL_MEDIA_OPERATOR_ROLE` (`social_media_operator`), is
+  defined and unit-tested in the same policy table but is **dormant** — it is
+  not a real backend role yet. Critically: **`RequireAdmin`
+  (`src/routes/RequireAdmin.tsx`) is untouched by this scaffolding and stays
+  admin-only** (it still gates on `isAdmin`, i.e. `role === 'admin'`), and the
+  backend's `AdminGuard` remains the actual enforcement boundary — hiding an
+  action in the UI via `can()` is a UX convenience, never authorization. A
+  functional, backend-verified operator role requires a separate backend work
+  unit outside this admin-only slice's scope.
+- **Testing approach.** jsdom applies no CSS at all, so a purely
+  Tailwind-`md:`-class-driven show/hide can never be asserted from a test —
+  every responsive branch above also branches in JS via `useMediaQuery`
+  (`src/hooks/useMediaQuery.ts`), which wraps `window.matchMedia`. Tests
+  drive it with a controllable `matchMedia` shim
+  (`src/test/matchMedia.ts`, installed globally in `vitest.setup.ts`) and the
+  `renderAtWidth`/`setViewport` helpers (`src/test/renderAtWidth.ts`) to
+  simulate a given viewport width before/while rendering. This proves the
+  JS-level branching logic and resulting DOM/a11y-tree shape at each
+  breakpoint, but it is **not** a substitute for real-device QA — true visual
+  layout, actual `env(safe-area-inset-*)` values, and real touch-target
+  ergonomics can only be verified on a physical iOS/Android device or a
+  browser's device emulation mode. `useMediaQuery` also degrades safely
+  (returns `false`, skips its subscription) if `window.matchMedia` is ever
+  unavailable, rather than throwing — see `src/hooks/useMediaQuery.ts`.
 
 ## Token strategy
 

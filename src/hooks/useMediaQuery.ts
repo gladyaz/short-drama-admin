@@ -1,6 +1,18 @@
 import { useEffect, useState } from 'react';
 
 /**
+ * True when `window.matchMedia` is callable in the current environment. Guards
+ * against `typeof window === 'undefined'` (SSR/non-DOM execution) and against a
+ * DOM environment that simply doesn't implement `matchMedia` (some older/embedded
+ * WebViews) — in both cases there is no viewport to query, so the safe default is
+ * "does not match" rather than throwing. Deferred, defensive guard flagged as a LOW
+ * finding during 11C-R1's review; added here in 11C-R6.
+ */
+function isMatchMediaSupported(): boolean {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function';
+}
+
+/**
  * Subscribes to a `window.matchMedia` query and returns whether it currently
  * matches, re-rendering whenever the match state changes (a real viewport
  * resize in the browser; a simulated one in tests via the `matchMedia` shim
@@ -15,11 +27,21 @@ import { useEffect, useState } from 'react';
  * at `md`+) has to also branch in JS. The initializer reads `matchMedia`
  * synchronously so the very first render already reflects the current
  * viewport, matching `renderAtWidth`'s "set the width, then render" contract.
+ *
+ * Safe when `matchMedia` is unavailable (see {@link isMatchMediaSupported}):
+ * returns `false` and skips the subscription entirely, rather than throwing.
  */
 export function useMediaQuery(query: string): boolean {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  const [matches, setMatches] = useState(() =>
+    isMatchMediaSupported() ? window.matchMedia(query).matches : false,
+  );
 
   useEffect(() => {
+    if (!isMatchMediaSupported()) {
+      setMatches(false);
+      return;
+    }
+
     const mediaQueryList = window.matchMedia(query);
     setMatches(mediaQueryList.matches);
 
