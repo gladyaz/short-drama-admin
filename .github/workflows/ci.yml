@@ -1,0 +1,56 @@
+name: CI
+
+# CI-2 (Early CI Quality-Gate Baseline — DECISIONS.md, 2026-07-27; runbook
+# .claude/plans/rfc-dag-safe-ci-baseline.md in the control workspace). This
+# workflow is inert until this repo is pushed to GitHub — pushing and
+# branch-protection configuration are separate, later human steps (CI-4).
+#
+# This repo is a pure client of the backend API: no database, no
+# object-storage credentials, no real network calls in tests (MSW mocks
+# only), no real presigned-upload byte transfer (mock upload adapter). No
+# production secrets, no real R2/object storage, no deploy, no push, no
+# auto-merge.
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  admin-ci:
+    name: Typecheck, lint, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm run test
+
+      - name: Build
+        run: npm run build
