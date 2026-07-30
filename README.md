@@ -40,6 +40,29 @@ npm install
 cp .env.example .env   # then point VITE_API_BASE_URL at your running backend
 ```
 
+### Local dev: connecting to a real backend (CORS)
+
+`npm run dev` serves this dashboard on **`http://localhost:5173`**. That is a
+different origin than the backend's default **`http://localhost:3000`**, so
+every real API call made while running `npm run dev` is cross-origin — this
+repo talks to the backend directly over HTTP with no dev proxy, so the
+backend's CORS allowlist is the thing that makes (or breaks) local dev:
+
+1. Copy `.env.example` to `.env` (or `.env.local`, which Vite loads with
+   higher priority and which is already gitignored — a convenient place for a
+   machine-specific override that should never be committed) and confirm
+   `VITE_API_BASE_URL=http://localhost:3000` (or wherever your backend
+   instance actually listens).
+2. On the backend, make sure `http://localhost:5173` is included in its
+   `CORS_ORIGINS` env var (see `short-drama-backend/.env.example`). If it
+   isn't, the browser blocks every request with a CORS error and you'll see
+   failed `fetch`es in the devtools console even though the same request
+   works fine from `curl` — that's the CORS preflight being rejected, not the
+   backend being down.
+3. Start the backend, then run `npm run dev` here and sign in with an
+   admin-role account (see the backend's own docs for how a user is granted
+   the admin role in your environment).
+
 ### `.env` variables
 
 | Variable | Default when unset | Purpose |
