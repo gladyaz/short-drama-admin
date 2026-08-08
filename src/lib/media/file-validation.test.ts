@@ -120,21 +120,43 @@ describe('MAX_UPLOAD_BYTES (VITE_MAX_UPLOAD_BYTES override)', () => {
     expect(fresh.MAX_UPLOAD_BYTES).toBe(12345);
   });
 
-  it('falls back to the 2 GiB default when VITE_MAX_UPLOAD_BYTES is invalid (non-numeric)', async () => {
+  it('falls back to the 2^31-1 default (matched to the backend ceiling) when VITE_MAX_UPLOAD_BYTES is invalid (non-numeric)', async () => {
     vi.stubEnv('VITE_MAX_UPLOAD_BYTES', 'not-a-number');
     vi.resetModules();
 
     const fresh = await import('./file-validation');
 
-    expect(fresh.MAX_UPLOAD_BYTES).toBe(2 * 1024 * 1024 * 1024);
+    expect(fresh.MAX_UPLOAD_BYTES).toBe(2_147_483_647);
   });
 
-  it('falls back to the 2 GiB default when VITE_MAX_UPLOAD_BYTES is unset', async () => {
+  it('falls back to the 2^31-1 default (matched to the backend ceiling) when VITE_MAX_UPLOAD_BYTES is unset', async () => {
     vi.stubEnv('VITE_MAX_UPLOAD_BYTES', '');
     vi.resetModules();
 
     const fresh = await import('./file-validation');
 
-    expect(fresh.MAX_UPLOAD_BYTES).toBe(2 * 1024 * 1024 * 1024);
+    expect(fresh.MAX_UPLOAD_BYTES).toBe(2_147_483_647);
+  });
+
+  it('clamps a configured override above the backend ceiling down to 2_147_483_647, never trusting it outright', async () => {
+    // The exact shape of the bug this pins: a round "2 GiB" is one byte OVER
+    // the backend's Postgres `Int` ceiling — this repo's own `.env.example`
+    // shipped exactly this value once. The clamp must catch it regardless of
+    // where the misconfiguration comes from.
+    vi.stubEnv('VITE_MAX_UPLOAD_BYTES', '2147483648');
+    vi.resetModules();
+
+    const fresh = await import('./file-validation');
+
+    expect(fresh.MAX_UPLOAD_BYTES).toBe(2_147_483_647);
+  });
+
+  it('clamps a wildly oversized override (e.g. 3 billion) down to 2_147_483_647 too', async () => {
+    vi.stubEnv('VITE_MAX_UPLOAD_BYTES', '3000000000');
+    vi.resetModules();
+
+    const fresh = await import('./file-validation');
+
+    expect(fresh.MAX_UPLOAD_BYTES).toBe(2_147_483_647);
   });
 });

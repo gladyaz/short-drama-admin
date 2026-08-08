@@ -59,11 +59,9 @@ interface TierVariables {
  *     `PATCH /admin/media/:id/access-tier`.
  *   - "Manage media by ID" (`ManageMediaPanel`) remains a real, exact-id
  *     lookup/transition tool, unchanged.
- *
- * STILL MOCKED (unchanged by this slice):
- *   - "New episode" (`EpisodeUploadForm`): `POST /admin/media` (draft-create)
- *     is real; the byte transfer to the presigned URL it returns is always
- *     the `MockUploadAdapter` — see that component's own doc.
+ *   - "New episode" (`EpisodeUploadForm`) is real end to end as of Slice 11L:
+ *     draft-create, the byte transfer (browser -> R2 directly), verification
+ *     (`complete-upload`), and Publish — see that component's own doc.
  */
 export default function MediaPage() {
   const queryClient = useQueryClient();

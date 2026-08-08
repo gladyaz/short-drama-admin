@@ -20,6 +20,7 @@ export type {
   UpdateSeriesInput,
 } from './series';
 export {
+  completeMediaUpload,
   fetchAdminMedia,
   fetchAdminMediaList,
   publishMedia,

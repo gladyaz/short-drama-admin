@@ -26,8 +26,10 @@ import { server } from './test/server';
  * lifecycle states, real search/status/tier/category/seriesId filters +
  * pagination), `PATCH /admin/media/:id` (metadata), `PATCH
  * /admin/media/:id/access-tier`, and the publish/unpublish routes. "Manage
- * media by ID" (unchanged since 11C-A5) and the mocked-byte-upload "New
- * episode" form (unchanged since 11C-A6) are also covered.
+ * media by ID" (unchanged since 11C-A5) and the "New episode" form (real end
+ * to end as of Slice 11L — see `EpisodeUploadForm.test.tsx` for its full
+ * draft/upload/verify/publish coverage) are also covered here at a shallow,
+ * integration level.
  */
 
 async function loginAndOpenMedia(): Promise<void> {
@@ -525,7 +527,7 @@ describe('Episode/media management (11F-6)', () => {
     ).toBeInTheDocument();
   });
 
-  it('opens the "New episode" upload form (real draft-create, simulated byte transfer) and blocks submission without a selected file', async () => {
+  it('opens the "New episode" upload form and blocks submission without a selected file', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     await loginAndOpenMedia();
     await screen.findByRole('heading', { name: /episodes \/ media/i });
@@ -535,8 +537,6 @@ describe('Episode/media management (11F-6)', () => {
     expect(
       await screen.findByRole('heading', { name: /^new episode$/i }),
     ).toBeInTheDocument();
-    // The draft-create call is real; only the byte transfer is simulated.
-    expect(screen.getByText(/byte upload is simulated/i)).toBeInTheDocument();
 
     const callCountBeforeSubmit = fetchSpy.mock.calls.length;
     fireEvent.click(

@@ -90,6 +90,25 @@ export function fetchAdminMediaList(
   );
 }
 
+/**
+ * `POST /admin/media/:id/complete-upload` (work unit 11L-A2) — verifies the
+ * real, uploaded object against the `sizeBytes`/`contentType` declared at
+ * `POST /admin/media` (via a server-side `HeadObject`) and, only if both
+ * match, transitions `draft -> ready`. No request body is needed (every
+ * field on the backend's `CompleteMediaUploadDto` is optional refinement
+ * metadata this client never sends), matching how `publishMedia`/
+ * `unpublishMedia` below already call their body-less routes. On a
+ * mismatch the backend returns a `409` (`UPLOAD_SIZE_MISMATCH` /
+ * `UPLOAD_CONTENT_TYPE_MISMATCH`) or a `400` (`MEDIA_FILE_NOT_FOUND`); the
+ * row stays `draft` in every case and this same call is retryable.
+ */
+export function completeMediaUpload(id: string): Promise<AdminMediaDto> {
+  return apiFetch<AdminMediaDto>(
+    `/admin/media/${encodeURIComponent(id)}/complete-upload`,
+    { method: HTTP_POST },
+  );
+}
+
 /** `POST /admin/media/:id/publish` — valid from `ready` or `unpublished`. */
 export function publishMedia(id: string): Promise<AdminMediaDto> {
   return apiFetch<AdminMediaDto>(

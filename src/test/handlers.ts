@@ -334,12 +334,14 @@ function transitionedAdminMediaDto(
 
 /* ---------------------------------------------------------------------------
  * Create media upload (`POST /admin/media`) — the real, admin-guarded
- * draft-create call used by the "New episode" upload flow (11C-A6). Returns
- * a synthesized `draft` `AdminMediaDto` (echoing the submitted metadata,
- * matching how the real backend's `AdminMediaService.createUpload` behaves)
- * plus a fixed, obviously-fake presigned URL — nothing ever actually PUTs
- * bytes there; the byte transfer is always the mock adapter
- * (`src/lib/upload/upload-adapter.ts`).
+ * draft-create call used by the "New episode" upload flow (11C-A6, hardened
+ * by 11L-A2/A3). Returns a synthesized `draft` `AdminMediaDto` (echoing the
+ * submitted metadata, matching how the real backend's
+ * `AdminMediaService.createUpload` behaves) plus a fixed presigned URL. As
+ * of Slice 11L, `MOCK_PRESIGNED_UPLOAD_URL` below has its own `http.put`
+ * handler (see the `handlers` array) that the real `XhrUploadAdapter`
+ * genuinely PUTs to — tests that inject `MockUploadAdapter` still never
+ * touch it, but the default adapter now does.
  * ------------------------------------------------------------------------- */
 
 export const CREATED_DRAFT_MEDIA_ID = 'media-created-draft-1';
@@ -357,6 +359,7 @@ interface CreateMediaUploadRequestBody {
   category?: string;
   sourceLanguage?: string;
   hasEmbeddedIndonesianSubtitle?: boolean;
+  sizeBytes?: number;
   contentType?: string;
 }
 
@@ -484,6 +487,41 @@ export const handlers: RequestHandler[] = [
     const body = (await request.json()) as CreateMediaUploadRequestBody;
     return HttpResponse.json(createMediaUploadResponse(body), {
       status: 201,
+    });
+  }),
+
+  /**
+   * The direct-to-storage `PUT` a real `XhrUploadAdapter` issues (Slice
+   * 11L) — NOT admin-guarded (a presigned URL carries its own,
+   * signature-based authorization, exactly like the real R2 bucket this
+   * stands in for), and deliberately its own handler rather than falling
+   * through to the catch-all 404 `onUnhandledRequest: 'error'` would
+   * otherwise raise: that failure mode is a *feature* here, since it proves
+   * the adapter genuinely issued the PUT rather than skipping it. Individual
+   * tests override this with `server.use(...)` to exercise a non-2xx/
+   * network-failure response.
+   */
+  http.put(
+    MOCK_PRESIGNED_UPLOAD_URL,
+    () => new HttpResponse(null, { status: 200 }),
+  ),
+
+  /**
+   * `POST /admin/media/:id/complete-upload` (work unit 11L-A2/A3): real
+   * server-side verification in production, always succeeding here by
+   * default (`draft -> ready`) — individual tests override this with
+   * `server.use(...)` to exercise the `MEDIA_FILE_NOT_FOUND`/
+   * `UPLOAD_SIZE_MISMATCH`/`UPLOAD_CONTENT_TYPE_MISMATCH` rejections, all of
+   * which leave the record `draft` on the real backend.
+   */
+  http.post('*/admin/media/:id/complete-upload', ({ request, params }) => {
+    const authError = requireAdminAuth(request);
+    if (authError) {
+      return HttpResponse.json(authError, { status: authError.statusCode });
+    }
+    const id = params.id as string;
+    return HttpResponse.json(transitionedAdminMediaDto(id, 'ready'), {
+      status: 200,
     });
   }),
 

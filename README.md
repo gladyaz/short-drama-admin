@@ -2,19 +2,21 @@
 
 The operator web dashboard for the short-drama platform (Phase 11C). This is
 a **pure client** of the existing NestJS backend API: it holds **no database
-credentials and no object-storage (R2) credentials**, and it never talks to
-PostgreSQL or R2 directly. Everything it does goes through the backend's
-admin-guarded HTTP API.
+credentials and no static object-storage (R2) credentials** — it never talks
+to PostgreSQL at all, and never holds an R2 key/secret. As of Slice 11L, the
+browser **does** PUT episode file bytes directly to R2 (not through this
+backend), but only ever using a short-lived, single-use presigned URL the
+backend mints per upload and hands back in its response — this app never
+sees, stores, or needs a standing R2 credential to do that. Everything else
+goes through the backend's admin-guarded HTTP API.
 
-Status: credential-free slice, now wired against the **frozen** Slice #4
-backend contract (see the control workspace's `DECISIONS.md`, "Phase 11
-credential-independent endpoint slice: formal approval (ratify + expand) →
-Slice #4", and `short-drama-backend/docs/admin-api-contract.md`). Series
-management, the media inventory list (with search/status/tier/category
-filters), metadata editing, and the per-episode Free/Premium override are all
-REAL as of work unit 11F-6. Real R2 object storage does not exist yet — the
-byte-upload transfer stays mocked, and the sections below are explicit about
-what is genuinely wired versus still mocked/gated. As of the Phase 11C-R
+Status: Series management, the media inventory list (with
+search/status/tier/category filters), metadata editing, and the per-episode
+Free/Premium override are all REAL as of work unit 11F-6. As of Slice 11L,
+the "New episode" upload flow is REAL end to end too — real draft-create,
+a real direct-to-R2 byte transfer, real server-side verification
+(`complete-upload`), and real publish. The sections below are explicit about
+what is genuinely wired versus what remains gated. As of the Phase 11C-R
 Responsive-Mobile Hardening slice (11C-R0..R6), the dashboard is also fully
 usable from mobile browsers — see "Responsive / mobile" below.
 
@@ -65,10 +67,10 @@ backend's CORS allowlist is the thing that makes (or breaks) local dev:
 
 ### `.env` variables
 
-| Variable | Default when unset | Purpose |
-|---|---|---|
-| `VITE_API_BASE_URL` | `''` (same-origin) | Base URL of the NestJS backend, e.g. `http://localhost:3000`. |
-| `VITE_MAX_UPLOAD_BYTES` | `2147483648` (2 GiB) | Client-side max file size accepted by the episode upload file picker. Only guards file **selection** — see "What is mocked" below. |
+| Variable                | Default when unset                                                       | Purpose                                                                                                                                                                                                                                                                                |
+| ----------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE_URL`     | `''` (same-origin)                                                       | Base URL of the NestJS backend, e.g. `http://localhost:3000`.                                                                                                                                                                                                                          |
+| `VITE_MAX_UPLOAD_BYTES` | `2147483647` (2^31 - 1, matched to the backend's Postgres `Int` ceiling) | Client-side max file size accepted by the episode upload file picker. Clamped in code (`src/lib/media/file-validation.ts`) so a configured value can never exceed that ceiling. Only guards file **selection**, not the transfer itself, which is real — see "Real vs. pending" below. |
 
 No secret ever belongs in `.env` or the client bundle. The browser only ever
 holds the signed-in admin's own JWTs and short-lived presigned URLs the
@@ -76,15 +78,15 @@ backend issues at request time.
 
 ## Scripts
 
-| Command | Does |
-|---|---|
-| `npm run dev` | Starts the Vite dev server (port 5173). Requires a running backend at `VITE_API_BASE_URL` for real login/data — see "Dev vs. test" below. |
-| `npm run build` | `tsc --noEmit` then `vite build` (production bundle to `dist/`). |
-| `npm run typecheck` | `tsc --noEmit`. |
-| `npm run lint` | `eslint .`. |
-| `npm run test` | `vitest run` — the full Vitest + React Testing Library + MSW suite. Does **not** need a backend running. |
-| `npm run preview` | Serves the built `dist/` bundle locally. |
-| `npm run format` | `prettier --write .`. |
+| Command             | Does                                                                                                                                      |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run dev`       | Starts the Vite dev server (port 5173). Requires a running backend at `VITE_API_BASE_URL` for real login/data — see "Dev vs. test" below. |
+| `npm run build`     | `tsc --noEmit` then `vite build` (production bundle to `dist/`).                                                                          |
+| `npm run typecheck` | `tsc --noEmit`.                                                                                                                           |
+| `npm run lint`      | `eslint .`.                                                                                                                               |
+| `npm run test`      | `vitest run` — the full Vitest + React Testing Library + MSW suite. Does **not** need a backend running.                                  |
+| `npm run preview`   | Serves the built `dist/` bundle locally.                                                                                                  |
+| `npm run format`    | `prettier --write .`.                                                                                                                     |
 
 ### Dev vs. test
 
@@ -97,25 +99,32 @@ backend issues at request time.
   backend's DTOs. This is why the test suite is fully self-contained and
   reproducible in CI with zero external dependencies.
 
-## What is mocked, as of Slice #4 (work unit 11F-6)
+## What is mocked, as of Slice 11L
 
 - **The backend API itself, in tests only.** MSW (`src/test/handlers.ts`)
   serves every real route listed in "(a) Real backend calls" below with
-  fixture data during `npm run test`. In `npm run dev` / `npm run build`,
-  these are real HTTP calls to whatever backend `VITE_API_BASE_URL` points
-  at.
-- **The upload byte transfer, always.** `POST /admin/media` (draft-create) is
-  a real, admin-guarded backend call that returns a genuine presigned upload
-  URL — but the actual `PUT` of file bytes to that URL is performed by
-  `MockUploadAdapter` (`src/lib/upload/upload-adapter.ts`), which simulates
-  progress/cancel/retry/failure with `setTimeout` and **never calls `fetch`,
-  never sends real bytes to the backend, and never sends real bytes to any
-  object storage**. This is true in dev, test, and production builds alike —
-  there is no real R2 bucket behind the presigned URL yet, so a real `PUT`
-  would fail anyway. Nothing in this app ever calls `complete-upload`.
-- **There is no real R2 / object storage integration anywhere in this repo.**
-  No R2 credentials exist here, none are requested, and none are needed for
-  anything this app currently does.
+  fixture data during `npm run test`, including a dedicated `http.put`
+  handler for the direct-to-R2 presigned URL. In `npm run dev` / `npm run
+build`, these are real HTTP calls to whatever backend `VITE_API_BASE_URL`
+  points at (and a real `PUT` to R2 for the byte transfer).
+- **The upload byte transfer is REAL as of Slice 11L, in dev/production
+  builds.** `POST /admin/media` (draft-create) is a real, admin-guarded
+  backend call that returns a genuine presigned upload URL, and
+  `XhrUploadAdapter` (`src/lib/upload/xhr-upload-adapter.ts`, the default
+  adapter) genuinely `PUT`s the selected file straight from the browser to
+  that URL — no proxy through this backend. `EpisodeUploadForm` then calls
+  the real `POST /admin/media/:id/complete-upload` to verify it server-side
+  before the record becomes `ready`, and the real `POST
+/admin/media/:id/publish` once it is. `MockUploadAdapter`
+  (`src/lib/upload/upload-adapter.ts`) still exists and is still used, but
+  ONLY as an injectable seam for fast, deterministic tests
+  (`EpisodeUploadForm`'s `uploadAdapter` prop) — it is never the default in
+  `npm run dev` or a production build.
+- **There is no static R2 credential (key/secret) anywhere in this repo,**
+  and none is needed: every PUT uses a short-lived, single-use presigned URL
+  the backend mints per upload. Cover/thumbnail image uploads (`POST
+/admin/media/:id/cover` / `.../thumbnail`) are not wired to any UI surface
+  yet — see "(b) Still mocked / gated" below.
 
 ## Real vs. pending: what this dashboard actually calls
 
@@ -125,25 +134,26 @@ These are genuine, typed HTTP calls to the real NestJS backend (mocked by
 MSW only inside the test suite), wired against the frozen contract in
 `short-drama-backend/docs/admin-api-contract.md`:
 
-| Endpoint | Used by |
-|---|---|
-| `POST /auth/login` | Login form (`src/pages/LoginPage.tsx`) |
-| `POST /auth/refresh` | Silent session restore on load + refresh-on-401 (`src/context/AuthProvider.tsx`, `src/lib/api/client.ts`) |
-| `POST /auth/logout` | Logout control in the header |
-| `GET /admin/whoami` | Admin-role gate after login (`src/routes/RequireAdmin.tsx`) — a non-admin token is rejected client-side from this, though the real enforcement is server-side |
-| `GET /admin/series` | Series list (`src/pages/SeriesPage.tsx`), with the real `includeArchived` filter behind a "Show archived" toggle |
-| `GET /admin/series/:id` | Typed client method (`src/lib/api/series.ts`'s `fetchSeriesById`) — not currently invoked by any UI surface (the list view carries everything a card needs) |
-| `POST /admin/series` | "New series" form (`SeriesForm`) — surfaces `409 SERIES_ALREADY_EXISTS` inline on a duplicate id |
-| `PATCH /admin/series/:id` | "Edit" on a series card (`SeriesForm`) |
-| `POST /admin/series/:id/archive` / `.../unarchive` | Archive/Unarchive buttons on a series card (`SeriesCard`) |
-| `DELETE /admin/series/:id` | Delete button (two-step in-place confirm) on a series card — surfaces `409 SERIES_HAS_PUBLISHED_EPISODES` inline rather than removing the card |
-| `GET /admin/media` | Episode/Media inventory list (`src/pages/MediaPage.tsx`), across ALL lifecycle states, with real `search`/`status`/`tier`/`category`/`seriesId` filters and pagination |
-| `GET /admin/media/:id` | "Manage media by ID" panel lookup |
-| `PATCH /admin/media/:id` | "Edit metadata" form (`EpisodeMetadataForm`) — surfaces `409 DUPLICATE_EPISODE_NUMBER` inline |
-| `PATCH /admin/media/:id/access-tier` | The per-episode Free/Premium/Default control in the inventory table (`AccessTierSelect`) |
-| `POST /admin/media` | New-episode draft creation (returns a real draft record + presigned upload URL; the byte transfer that follows is mocked, see above) |
-| `POST /admin/media/:id/publish` | Publish action (inventory table row + "Manage media by ID" panel) |
-| `POST /admin/media/:id/unpublish` | Unpublish action (inventory table row + "Manage media by ID" panel) |
+| Endpoint                                           | Used by                                                                                                                                                                |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /auth/login`                                 | Login form (`src/pages/LoginPage.tsx`)                                                                                                                                 |
+| `POST /auth/refresh`                               | Silent session restore on load + refresh-on-401 (`src/context/AuthProvider.tsx`, `src/lib/api/client.ts`)                                                              |
+| `POST /auth/logout`                                | Logout control in the header                                                                                                                                           |
+| `GET /admin/whoami`                                | Admin-role gate after login (`src/routes/RequireAdmin.tsx`) — a non-admin token is rejected client-side from this, though the real enforcement is server-side          |
+| `GET /admin/series`                                | Series list (`src/pages/SeriesPage.tsx`), with the real `includeArchived` filter behind a "Show archived" toggle                                                       |
+| `GET /admin/series/:id`                            | Typed client method (`src/lib/api/series.ts`'s `fetchSeriesById`) — not currently invoked by any UI surface (the list view carries everything a card needs)            |
+| `POST /admin/series`                               | "New series" form (`SeriesForm`) — surfaces `409 SERIES_ALREADY_EXISTS` inline on a duplicate id                                                                       |
+| `PATCH /admin/series/:id`                          | "Edit" on a series card (`SeriesForm`)                                                                                                                                 |
+| `POST /admin/series/:id/archive` / `.../unarchive` | Archive/Unarchive buttons on a series card (`SeriesCard`)                                                                                                              |
+| `DELETE /admin/series/:id`                         | Delete button (two-step in-place confirm) on a series card — surfaces `409 SERIES_HAS_PUBLISHED_EPISODES` inline rather than removing the card                         |
+| `GET /admin/media`                                 | Episode/Media inventory list (`src/pages/MediaPage.tsx`), across ALL lifecycle states, with real `search`/`status`/`tier`/`category`/`seriesId` filters and pagination |
+| `GET /admin/media/:id`                             | "Manage media by ID" panel lookup                                                                                                                                      |
+| `PATCH /admin/media/:id`                           | "Edit metadata" form (`EpisodeMetadataForm`) — surfaces `409 DUPLICATE_EPISODE_NUMBER` inline                                                                          |
+| `PATCH /admin/media/:id/access-tier`               | The per-episode Free/Premium/Default control in the inventory table (`AccessTierSelect`)                                                                               |
+| `POST /admin/media`                                | New-episode draft creation (returns a real draft record + presigned upload URL; `sizeBytes`/`contentType` sent as of Slice 11L)                                        |
+| `POST /admin/media/:id/complete-upload`            | Called by `EpisodeUploadForm` once the real byte transfer finishes, to verify it server-side and advance `draft -> ready` (Slice 11L)                                  |
+| `POST /admin/media/:id/publish`                    | Publish action (inventory table row, "Manage media by ID" panel, and `EpisodeUploadForm` once a draft is `ready`)                                                      |
+| `POST /admin/media/:id/unpublish`                  | Unpublish action (inventory table row + "Manage media by ID" panel)                                                                                                    |
 
 `GET /auth/me` and `GET /videos/feed` are implemented in the typed API layer
 (`src/lib/api/auth.ts`, `src/lib/api/videos.ts`) but are not currently
@@ -153,10 +163,16 @@ data from the admin-guarded endpoints above instead of the public feed.
 
 ### (b) Still mocked / gated (visibly marked in the UI — never faked as real)
 
-| UI surface | File(s) | Why it stays mocked |
-|---|---|---|
-| Byte upload transfer to the presigned URL | `src/lib/upload/upload-adapter.ts`, `src/components/media/EpisodeUploadForm.tsx` | Badged "Byte upload is simulated" (`ContractOnlyBadge`). `POST /admin/media` (draft-create) is real; the actual PUT of file bytes, `POST /admin/media/:id/complete-upload`, thumbnail ingestion, and live-stream cutover to R2 all require a real R2 bucket that does not exist in this credential-free slice (see the frozen contract's "Explicitly still GATED" section). Mobile file selection (11C-R4, see "Responsive / mobile" below) changed how the file is picked, not how it's transferred — still `MockUploadAdapter` |
+| UI surface                                     | File(s)                        | Why it stays mocked/gated                                                                                                                                                                                                                                                                       |
+| ---------------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cover / thumbnail image upload                 | n/a — no UI surface exists yet | `POST /admin/media/:id/cover` / `.../thumbnail` are real backend routes but nothing in this dashboard calls them yet; a future slice would wire them the same way `EpisodeUploadForm` now wires the source video                                                                                |
 | `SOCIAL_MEDIA_OPERATOR_ROLE` capability gating | `src/lib/auth/capabilities.ts` | Dormant UI scaffolding only (11C-R5). Not a real backend role — `AdminGuard` only ever grants `"admin"` today, and `RequireAdmin` still admits admins only. A functional operator role requires a separate backend work unit before this becomes reachable by a real, distinct non-admin caller |
+
+The byte upload transfer (`src/lib/upload/xhr-upload-adapter.ts`,
+`src/components/media/EpisodeUploadForm.tsx`) is REAL as of Slice 11L — see
+"What is mocked" above. `MockUploadAdapter` (`src/lib/upload/upload-adapter.ts`)
+remains in the codebase purely as an injectable test seam, never the default
+in dev/production.
 
 Every other admin-dashboard surface listed in the Phase 11C proposal is now
 wired to a real endpoint (a) above. **Responsive/mobile hardening itself
@@ -177,10 +193,10 @@ app or a separate mobile client.
   render a persistent left sidebar from the `md` breakpoint (768px, Tailwind's
   unmodified default — see `src/components/layout/breakpoints.ts`), and an
   off-canvas drawer below it. The drawer has real dialog a11y: `role="dialog"`
-  + `aria-modal`, focus moves into it on open, `Tab`/`Shift+Tab` are trapped
-  inside it, and `Esc` closes it — all of that applies only below `md`; at
-  `md`+ the sidebar renders as a static, non-dialog column, identical in
-  substance to the pre-11C-R shell.
+  - `aria-modal`, focus moves into it on open, `Tab`/`Shift+Tab` are trapped
+    inside it, and `Esc` closes it — all of that applies only below `md`; at
+    `md`+ the sidebar renders as a static, non-dialog column, identical in
+    substance to the pre-11C-R shell.
 - **iOS safe-area handling.** `index.html`'s viewport meta tag sets
   `viewport-fit=cover`; `src/styles/global.css` defines `pt-safe`/`pr-safe`/
   `pb-safe`/`pl-safe`/`p-safe` utilities mapped to `env(safe-area-inset-*)`
@@ -211,10 +227,10 @@ app or a separate mobile client.
 - **Mobile file selection.** `EpisodeUploadForm`'s file input accepts
   `video/mp4,.mp4` with no `capture` attribute and no `multiple` attribute,
   so a phone browser offers its normal "Photos/Gallery" or "Files" picker
-  sheet for a single MP4 rather than forcing the device camera. This only
-  changes how a file is *selected* — the byte transfer that follows is still
-  `MockUploadAdapter` (see "What is mocked" above); no real bytes are ever
-  sent to R2 or to the backend from this form, on mobile or desktop.
+  sheet for a single MP4 rather than forcing the device camera. This changes
+  how a file is _selected_; the byte transfer that follows is the real
+  `XhrUploadAdapter` (see "What is mocked" above) on mobile and desktop
+  alike — real bytes are sent straight to R2, never through the backend.
 - **Role-aware UX scaffolding.** `src/lib/auth/capabilities.ts` exports
   `can(action, role)`, a single pure policy table, plus a `useCan` hook for
   components inside `AuthProvider`. Today the only role the real backend ever
@@ -265,22 +281,37 @@ app or a separate mobile client.
   JS-reachable memory/storage entirely) — it requires backend cookie support
   that does not exist yet, so it is not implemented in this slice.
 
-## What unblocks once R2 is live
+## R2 is live: what Slice 11L wired, and what's still gated
 
-Once real Cloudflare R2 credentials/billing are active and the backend's
-real object-storage wiring is in place (work units `11A-3`/`11B-3-real`,
-still gated — see the frozen contract's "Explicitly still GATED" section):
+Real Cloudflare R2 credentials/billing are active and the backend's real
+object-storage wiring is in place. As of Slice 11L:
 
-- The upload byte transfer can be swapped from `MockUploadAdapter` to a real
-  presigned-`PUT` adapter (the `UploadAdapter` interface in
-  `src/lib/upload/upload-adapter.ts` is already the injectable seam for
-  this — `EpisodeUploadForm` takes it as a prop).
-- `POST /admin/media/:id/complete-upload` can be called once a real object
-  has actually landed at the presigned key, moving a draft to `ready`.
+- The upload byte transfer is the real `XhrUploadAdapter`
+  (`src/lib/upload/xhr-upload-adapter.ts`) by default — a genuine
+  presigned-`PUT` straight to R2 (`UploadAdapter`, the same injectable
+  interface, still lets tests swap in `MockUploadAdapter`).
+- `POST /admin/media/:id/complete-upload` is called once the real byte
+  transfer finishes, verifying the uploaded object server-side (size +
+  content-type, against what was declared at initiate) before moving the
+  draft to `ready`.
+- `POST /admin/media/:id/publish` is available, and used, once a draft
+  reaches `ready`.
+
+Still gated / out of this slice's scope:
+
 - Cover/thumbnail image uploads (`POST /admin/media/:id/cover` /
-  `.../thumbnail`) can be wired the same way once there's a real bucket
-  behind their presigned URLs too.
+  `.../thumbnail`) — real backend routes, but no UI surface calls them yet.
+- Reissuing a presigned upload URL for an EXISTING draft — no such backend
+  endpoint exists. If a draft's upload URL expires before the byte transfer
+  finishes, `EpisodeUploadForm` cannot resume it (auto-retrying by
+  reinitiating would send the same `(seriesId, episodeNumber)` as the
+  still-existing draft and get rejected with `409
+DUPLICATE_EPISODE_NUMBER`) — it surfaces a terminal message naming the
+  stuck draft and instructing the operator to remove/renumber it and start a
+  fresh upload.
+- Bucket CORS is a one-time, human-applied Cloudflare dashboard setting, not
+  something this repo configures.
 
 Series management, the media inventory (search/status/tier/category
 filters), metadata editing, and the per-episode Free/Premium override are
-already real as of this slice (11F-6) — none of them are blocked on R2.
+also real, unblocked on R2 from the start (work unit 11F-6).

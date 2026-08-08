@@ -4,18 +4,20 @@
  *
  * `POST /admin/media` (the draft-create call, see `src/lib/api/media-upload.ts`)
  * is a REAL, admin-guarded backend endpoint: it creates a genuine `draft`
- * `Video` row and returns a genuine short-lived presigned PUT URL. But this
- * credential-free slice has no real R2 bucket behind that URL, so the actual
- * byte transfer cannot be real yet. `MockUploadAdapter` simulates that
- * transfer's progress/success/failure/cancel lifecycle entirely client-side.
+ * `Video` row and returns a genuine short-lived presigned PUT URL.
  *
- * It is written against the {@link UploadAdapter} interface so a future real
- * adapter (once R2 credentials exist — see `phases/phase-11.md`, gate
- * `11B-3-real`) can be swapped in without touching any calling code: a real
- * implementation would `fetch(url, { method: 'PUT', body: file, signal })`
- * and report progress via `XMLHttpRequest.upload.onprogress` (the Fetch API
- * has no upload-progress event); `MockUploadAdapter` never does either of
- * those things.
+ * Two implementations of the {@link UploadAdapter} interface exist:
+ *   - `XhrUploadAdapter` (`./xhr-upload-adapter.ts`, Slice 11L / 11L-A1) — the
+ *     REAL adapter, wired as `EpisodeUploadForm`'s default since 11L-A2. It
+ *     `PUT`s bytes directly from the browser to R2 via `XMLHttpRequest`
+ *     (never `fetch` — the Fetch API has no upload-progress event) and
+ *     reports genuine progress via `XMLHttpRequest.upload.onprogress`.
+ *   - `MockUploadAdapter` (below) — simulates the same
+ *     progress/success/failure/cancel lifecycle entirely client-side,
+ *     touching no network primitive. Kept as an injectable seam
+ *     (`EpisodeUploadForm`'s `uploadAdapter` prop) so tests can still exercise
+ *     deterministic, fast progress/cancel/retry behavior without real timing
+ *     or network flakiness.
  *
  * `MockUploadAdapter` deliberately:
  *   - never calls `fetch` / `apiFetch` or any other network primitive, and

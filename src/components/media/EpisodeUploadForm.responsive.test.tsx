@@ -100,9 +100,7 @@ describe('EpisodeUploadForm touch targets (11C-R3 fix cycle 1)', () => {
   it('every metadata field carries the min-h-11 touch-target floor', () => {
     render(<EpisodeUploadForm onClose={() => {}} />);
 
-    expect(screen.getByLabelText(/series id/i).className).toContain(
-      'min-h-11',
-    );
+    expect(screen.getByLabelText(/series id/i).className).toContain('min-h-11');
     expect(screen.getByLabelText(/episode number/i).className).toContain(
       'min-h-11',
     );
@@ -113,9 +111,7 @@ describe('EpisodeUploadForm touch targets (11C-R3 fix cycle 1)', () => {
     expect(screen.getByLabelText(/^category$/i).className).toContain(
       'min-h-11',
     );
-    expect(screen.getByLabelText(/^caption$/i).className).toContain(
-      'min-h-11',
-    );
+    expect(screen.getByLabelText(/^caption$/i).className).toContain('min-h-11');
     expect(screen.getByLabelText(/source language/i).className).toContain(
       'min-h-11',
     );
@@ -224,9 +220,7 @@ describe('EpisodeUploadForm mobile file selection (11C-R4)', () => {
   it('rejecting an invalid file resets the native input value so re-picking the same file still fires onChange', () => {
     render(<EpisodeUploadForm onClose={() => {}} />);
 
-    const fileInput = screen.getByLabelText(
-      /video file/i,
-    ) as HTMLInputElement;
+    const fileInput = screen.getByLabelText(/video file/i) as HTMLInputElement;
     fireEvent.change(fileInput, {
       target: {
         files: [new File(['x'], 'episode.mov', { type: 'video/quicktime' })],
@@ -253,11 +247,9 @@ describe('EpisodeUploadForm mobile file selection (11C-R4)', () => {
     );
   });
 
-  it('shows the "Byte upload is simulated" contract-only badge, and no success copy claims a real upload', async () => {
+  it('the byte transfer completes and verification confirms Ready, with no premature "published" claim', async () => {
     const adapter = new MockUploadAdapter({ steps: 1, stepDelayMs: 1 });
     render(<EpisodeUploadForm onClose={() => {}} uploadAdapter={adapter} />);
-
-    expect(screen.getByText(/byte upload is simulated/i)).toBeInTheDocument();
 
     selectValidFile();
     fillRequiredMetadata();
@@ -267,14 +259,9 @@ describe('EpisodeUploadForm mobile file selection (11C-R4)', () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(
-          /draft created and the simulated byte transfer finished/i,
-        ),
+        screen.getByText(/upload verified.*this episode is now ready/i),
       ).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/upload succeeded/i)).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/upload complete\b/i),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText(/^published$/i)).not.toBeInTheDocument();
   });
 });

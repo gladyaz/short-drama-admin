@@ -4,8 +4,27 @@
  * uploads or touches the backend.
  */
 
-/** 2 GiB, in bytes — the default ceiling when `VITE_MAX_UPLOAD_BYTES` is unset or invalid. */
-const DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024;
+/**
+ * Default ceiling when `VITE_MAX_UPLOAD_BYTES` is unset or invalid, AND the
+ * hard ceiling any CONFIGURED override is clamped against (see
+ * `parseConfiguredMaxUploadBytes`) — this value can never be exceeded by
+ * {@link MAX_UPLOAD_BYTES}, regardless of what `.env` says.
+ *
+ * Deliberately `2^31 - 1` and not a round 2 GiB: the backend records the
+ * declared size in `Video.expectedSizeBytes`, a Prisma `Int` (Postgres
+ * 4-byte `integer`, max 2147483647), and rejects anything larger at
+ * `POST /admin/media`. A round 2 GiB here would be one byte over that, so a
+ * file of exactly 2147483648 bytes would pass this check and then fail at
+ * the backend — the worst place to learn a file is too big, after the
+ * operator has already picked it. Keeping the two ceilings identical means
+ * the rejection always happens here, instantly and offline — and CLAMPING
+ * (not just defaulting to) this value means a misconfigured `.env` (this
+ * repo's own `.env.example` once shipped
+ * `VITE_MAX_UPLOAD_BYTES=2147483648` — exactly one byte over this ceiling)
+ * can never resurrect the same bug via an explicit override; it is
+ * structurally impossible for {@link MAX_UPLOAD_BYTES} to exceed this.
+ */
+const DEFAULT_MAX_UPLOAD_BYTES = 2_147_483_647;
 
 function parseConfiguredMaxUploadBytes(): number {
   const raw = import.meta.env.VITE_MAX_UPLOAD_BYTES;
@@ -16,16 +35,19 @@ function parseConfiguredMaxUploadBytes(): number {
   if (!Number.isFinite(parsed) || parsed <= 0) {
     return DEFAULT_MAX_UPLOAD_BYTES;
   }
-  return parsed;
+  // Clamp: a configured override above DEFAULT_MAX_UPLOAD_BYTES is capped,
+  // never trusted outright — see that constant's doc comment for why.
+  return Math.min(parsed, DEFAULT_MAX_UPLOAD_BYTES);
 }
 
 /**
  * Maximum allowed size (bytes) for a source video file selected in the
  * upload form. Overridable per environment via `VITE_MAX_UPLOAD_BYTES` (see
- * `.env.example`) without a code change; falls back to
- * {@link DEFAULT_MAX_UPLOAD_BYTES} when unset, non-numeric, or non-positive.
- * Resolved once at module load (matching how every other `VITE_*` value is
- * consumed in this codebase, e.g. `VITE_API_BASE_URL` in `src/lib/api/client.ts`).
+ * `.env.example`) without a code change; falls back to, and is unconditionally
+ * clamped against, {@link DEFAULT_MAX_UPLOAD_BYTES} — see that constant's doc
+ * comment. Resolved once at module load (matching how every other `VITE_*`
+ * value is consumed in this codebase, e.g. `VITE_API_BASE_URL` in
+ * `src/lib/api/client.ts`).
  */
 export const MAX_UPLOAD_BYTES = parseConfiguredMaxUploadBytes();
 

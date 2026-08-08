@@ -214,6 +214,12 @@ export type KnownApiErrorCode =
   | 'DUPLICATE_EPISODE_NUMBER'
   | 'EMPTY_MEDIA_METADATA_UPDATE'
   | 'EMPTY_SERIES_UPDATE'
+  // Work unit 11L-B3 (Slice 11L): hardened `complete-upload` verification —
+  // `MEDIA_FILE_NOT_FOUND` above is reused for "no object at the key" (400);
+  // these two are new 409s for a real-but-wrong upload. On any of the three,
+  // the row stays `draft` and the same `complete-upload` call is retryable.
+  | 'UPLOAD_SIZE_MISMATCH'
+  | 'UPLOAD_CONTENT_TYPE_MISMATCH'
   // Envelope codes the exception filter emits for non-AppException errors.
   | 'HTTP_ERROR'
   | 'INTERNAL_ERROR';
