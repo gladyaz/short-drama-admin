@@ -94,9 +94,7 @@ describe('ManageMediaPanel touch targets (11C-R3 fix cycle 1)', () => {
   it('the media-id input carries the min-h-11 touch-target floor', () => {
     renderPanel();
 
-    expect(screen.getByLabelText(/media id/i).className).toContain(
-      'min-h-11',
-    );
+    expect(screen.getByLabelText(/media id/i).className).toContain('min-h-11');
   });
 
   it('the "Look up" button renders as the Button primitive (min-h-11)', () => {

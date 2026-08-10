@@ -9,7 +9,9 @@ import { useEffect, useState } from 'react';
  * finding during 11C-R1's review; added here in 11C-R6.
  */
 function isMatchMediaSupported(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function';
+  return (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+  );
 }
 
 /**

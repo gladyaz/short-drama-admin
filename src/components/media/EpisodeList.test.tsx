@@ -147,7 +147,10 @@ describe('EpisodeList (11C-R2 responsive)', () => {
   });
 
   it('table and card render the same set of button labels for the same episode (proves no drift between the two variants)', () => {
-    const desktop = renderAtWidth(<EpisodeList {...baseProps()} />, DESKTOP_WIDTH);
+    const desktop = renderAtWidth(
+      <EpisodeList {...baseProps()} />,
+      DESKTOP_WIDTH,
+    );
     const desktopButtonNames = Array.from(
       desktop.container.querySelectorAll('button'),
     ).map((button) => button.textContent);

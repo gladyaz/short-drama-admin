@@ -67,9 +67,9 @@ describe('EpisodeMetadataForm responsive hardening (11C-R3)', () => {
     expect(
       screen.getByRole('button', { name: /save changes/i }).className,
     ).toContain('min-h-11');
-    expect(
-      screen.getByRole('button', { name: /cancel/i }).className,
-    ).toContain('min-h-11');
+    expect(screen.getByRole('button', { name: /cancel/i }).className).toContain(
+      'min-h-11',
+    );
   });
 
   it('text inputs/textarea use a >= 44px comfortable touch height', () => {
@@ -81,12 +81,8 @@ describe('EpisodeMetadataForm responsive hardening (11C-R3)', () => {
       />,
     );
 
-    expect(screen.getByLabelText(/^title$/i).className).toContain(
-      'min-h-11',
-    );
-    expect(screen.getByLabelText(/^caption$/i).className).toContain(
-      'min-h-11',
-    );
+    expect(screen.getByLabelText(/^title$/i).className).toContain('min-h-11');
+    expect(screen.getByLabelText(/^caption$/i).className).toContain('min-h-11');
   });
 
   it('the Save/Cancel action row is inline (not sticky) at the DEFAULT viewport', () => {

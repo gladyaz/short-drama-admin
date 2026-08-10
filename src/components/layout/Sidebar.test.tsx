@@ -156,7 +156,9 @@ describe('Sidebar', () => {
       </MemoryRouter>,
       375,
     );
-    expect(screen.getByRole('dialog', { name: /primary/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('dialog', { name: /primary/i }),
+    ).toBeInTheDocument();
 
     act(() => {
       setViewport(1024);

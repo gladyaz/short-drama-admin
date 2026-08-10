@@ -27,20 +27,16 @@ describe('SeriesForm responsive hardening (11C-R3)', () => {
     expect(
       screen.getByRole('button', { name: /create series/i }).className,
     ).toContain('min-h-11');
-    expect(
-      screen.getByRole('button', { name: /cancel/i }).className,
-    ).toContain('min-h-11');
+    expect(screen.getByRole('button', { name: /cancel/i }).className).toContain(
+      'min-h-11',
+    );
   });
 
   it('text inputs use a >= 44px comfortable touch height', () => {
     render(<SeriesForm mode="create" onClose={() => {}} onSaved={() => {}} />);
 
-    expect(screen.getByLabelText(/series id/i).className).toContain(
-      'min-h-11',
-    );
-    expect(screen.getByLabelText(/^title$/i).className).toContain(
-      'min-h-11',
-    );
+    expect(screen.getByLabelText(/series id/i).className).toContain('min-h-11');
+    expect(screen.getByLabelText(/^title$/i).className).toContain('min-h-11');
   });
 
   it('the action row is inline (not sticky) at the DEFAULT viewport', () => {

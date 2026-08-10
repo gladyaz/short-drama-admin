@@ -64,13 +64,19 @@ describe('can (11C-R5 capability policy)', () => {
   });
 
   describe('unknown or missing roles — safe default', () => {
-    it.each(ALL_ACTIONS)('denies %s for an unrecognized role string', (action) => {
-      expect(can(action, 'viewer')).toBe(false);
-    });
+    it.each(ALL_ACTIONS)(
+      'denies %s for an unrecognized role string',
+      (action) => {
+        expect(can(action, 'viewer')).toBe(false);
+      },
+    );
 
-    it.each(ALL_ACTIONS)('denies %s for a null role (unauthenticated/unresolved)', (action) => {
-      expect(can(action, null)).toBe(false);
-    });
+    it.each(ALL_ACTIONS)(
+      'denies %s for a null role (unauthenticated/unresolved)',
+      (action) => {
+        expect(can(action, null)).toBe(false);
+      },
+    );
 
     it('denies every action for an empty-string role', () => {
       for (const action of ALL_ACTIONS) {

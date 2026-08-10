@@ -38,7 +38,11 @@ export function FormActionBar({ children, className }: FormActionBarProps) {
 
   return (
     <div
-      className={['flex items-center gap-3', isPhone ? stickyClasses : '', className ?? '']
+      className={[
+        'flex items-center gap-3',
+        isPhone ? stickyClasses : '',
+        className ?? '',
+      ]
         .filter(Boolean)
         .join(' ')}
     >

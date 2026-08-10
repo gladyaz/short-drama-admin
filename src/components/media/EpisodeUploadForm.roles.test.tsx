@@ -39,7 +39,10 @@ describe('EpisodeUploadForm role gating (11C-R5)', () => {
 
   it('the social_media_operator role also sees the submit — uploading is a content-ops action, not a destructive one', () => {
     render(
-      <EpisodeUploadForm onClose={() => {}} role={SOCIAL_MEDIA_OPERATOR_ROLE} />,
+      <EpisodeUploadForm
+        onClose={() => {}}
+        role={SOCIAL_MEDIA_OPERATOR_ROLE}
+      />,
     );
 
     expect(

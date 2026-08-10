@@ -42,9 +42,7 @@ describe('MediaFiltersBar collapsible toolbar (11C-R3)', () => {
     expect(
       screen.getByRole('button', { name: /show filters/i }),
     ).toBeInTheDocument();
-    expect(
-      screen.queryByLabelText(/search episodes/i),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/search episodes/i)).not.toBeInTheDocument();
   });
 
   it('expands the filter controls on tap, and every control stays fully usable', () => {
@@ -81,9 +79,7 @@ describe('MediaFiltersBar collapsible toolbar (11C-R3)', () => {
     expect(screen.getByLabelText(/search episodes/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /hide filters/i }));
-    expect(
-      screen.queryByLabelText(/search episodes/i),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/search episodes/i)).not.toBeInTheDocument();
   });
 
   it('the toggle exposes aria-expanded reflecting its current state', () => {
@@ -123,12 +119,12 @@ describe('MediaFiltersBar touch targets (11C-R3 fix cycle 1)', () => {
     expect(screen.getByLabelText(/filter by tier/i).className).toContain(
       'min-h-11',
     );
-    expect(
-      screen.getByLabelText(/filter by category/i).className,
-    ).toContain('min-h-11');
-    expect(
-      screen.getByLabelText(/filter by series id/i).className,
-    ).toContain('min-h-11');
+    expect(screen.getByLabelText(/filter by category/i).className).toContain(
+      'min-h-11',
+    );
+    expect(screen.getByLabelText(/filter by series id/i).className).toContain(
+      'min-h-11',
+    );
   });
 
   it('the "Clear filters" button renders as the Button primitive (min-h-11)', () => {

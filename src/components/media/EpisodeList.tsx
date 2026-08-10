@@ -44,7 +44,10 @@ const TRANSITION_LABELS: Record<RealMediaTransition, string> = {
   unpublish: 'Unpublish',
 };
 
-const TRANSITION_ACTIONS: Record<RealMediaTransition, 'media:publish' | 'media:unpublish'> = {
+const TRANSITION_ACTIONS: Record<
+  RealMediaTransition,
+  'media:publish' | 'media:unpublish'
+> = {
   publish: 'media:publish',
   unpublish: 'media:unpublish',
 };
@@ -81,7 +84,9 @@ export function EpisodeRowActions({
   role = ADMIN_ROLE,
 }: EpisodeRowActionsProps) {
   const { episode, isTransitioning, transition } = row;
-  const canTransition = transition ? can(TRANSITION_ACTIONS[transition], role) : false;
+  const canTransition = transition
+    ? can(TRANSITION_ACTIONS[transition], role)
+    : false;
   const canEdit = can('media:edit', role);
 
   return (

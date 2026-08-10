@@ -155,9 +155,9 @@ describe('IconButton', () => {
       </IconButton>,
     );
 
-    expect(
-      screen.getByRole('button', { name: 'Menu' }).className,
-    ).toContain('border-border');
+    expect(screen.getByRole('button', { name: 'Menu' }).className).toContain(
+      'border-border',
+    );
   });
 
   it('forwards onClick', () => {

@@ -23,8 +23,6 @@ describe('LoginPage responsive hardening (11C-R3)', () => {
     expect((await screen.findByLabelText(/email/i)).className).toContain(
       'min-h-11',
     );
-    expect(screen.getByLabelText(/password/i).className).toContain(
-      'min-h-11',
-    );
+    expect(screen.getByLabelText(/password/i).className).toContain('min-h-11');
   });
 });

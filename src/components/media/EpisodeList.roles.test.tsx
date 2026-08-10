@@ -85,7 +85,9 @@ describe('EpisodeList role gating (11C-R5, desktop table)', () => {
   });
 
   it('the social_media_operator role sees the SAME actions as admin — publish/unpublish/edit/setTier are content-ops actions, not destructive ones', () => {
-    render(<EpisodeList {...baseProps({ role: SOCIAL_MEDIA_OPERATOR_ROLE })} />);
+    render(
+      <EpisodeList {...baseProps({ role: SOCIAL_MEDIA_OPERATOR_ROLE })} />,
+    );
 
     expect(
       screen.getByRole('button', { name: /^unpublish$/i }),
@@ -121,7 +123,9 @@ describe('EpisodeList role gating (11C-R5, desktop table)', () => {
   it('a null role (unauthenticated/unresolved) sees no write actions either', () => {
     render(<EpisodeList {...baseProps({ role: null })} />);
 
-    const row = screen.getByText('Alpha Beginnings').closest('tr') as HTMLElement;
+    const row = screen
+      .getByText('Alpha Beginnings')
+      .closest('tr') as HTMLElement;
     expect(
       within(row).queryByRole('button', { name: /edit metadata/i }),
     ).not.toBeInTheDocument();
@@ -145,7 +149,10 @@ describe('EpisodeList role gating (11C-R5, phone card variant — proves Episode
   });
 
   it('hides Unpublish, Edit metadata, and the tier select in the card for an unrecognized role', () => {
-    renderAtWidth(<EpisodeList {...baseProps({ role: 'viewer' })} />, PHONE_WIDTH);
+    renderAtWidth(
+      <EpisodeList {...baseProps({ role: 'viewer' })} />,
+      PHONE_WIDTH,
+    );
 
     const card = screen.getByRole('article');
     expect(

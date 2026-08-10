@@ -61,9 +61,7 @@ describe('FormActionBar (11C-R3)', () => {
     expect(
       screen.getByRole('button', { name: /save changes/i }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /cancel/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument();
   });
 
   it('merges a caller-supplied className', () => {

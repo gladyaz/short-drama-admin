@@ -67,13 +67,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   function Button(
-    {
-      variant = 'primary',
-      size = 'md',
-      className,
-      type = 'button',
-      ...rest
-    },
+    { variant = 'primary', size = 'md', className, type = 'button', ...rest },
     ref,
   ) {
     return (
@@ -92,8 +86,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
   },
 );
 
-export interface IconButtonProps
-  extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
   /**
@@ -106,13 +99,7 @@ export interface IconButtonProps
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
   function IconButton(
-    {
-      variant = 'secondary',
-      size = 'md',
-      className,
-      type = 'button',
-      ...rest
-    },
+    { variant = 'secondary', size = 'md', className, type = 'button', ...rest },
     ref,
   ) {
     return (

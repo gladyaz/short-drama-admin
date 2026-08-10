@@ -23,7 +23,10 @@ const SERIES: SeriesDto = {
   archivedAt: null,
 };
 
-const ARCHIVED_SERIES: SeriesDto = { ...SERIES, archivedAt: '2026-06-01T00:00:00.000Z' };
+const ARCHIVED_SERIES: SeriesDto = {
+  ...SERIES,
+  archivedAt: '2026-06-01T00:00:00.000Z',
+};
 
 function renderCard(overrides: Partial<Parameters<typeof SeriesCard>[0]> = {}) {
   return render(
