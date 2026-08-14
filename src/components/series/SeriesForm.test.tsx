@@ -177,3 +177,41 @@ describe('SeriesForm (real, 11F-6)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+/**
+ * The poster field's accessible contract. The hint is the only place the UI
+ * discloses two real limits of the current backend contract — no upload
+ * endpoint, and no way to clear an existing key (see
+ * `docs/series-poster-contract-gap.md`) — so its wiring to the input must not
+ * be able to break silently.
+ */
+describe('SeriesForm poster field accessibility', () => {
+  it('labels the poster field and describes it with the contract limits', () => {
+    render(<SeriesForm mode="create" onClose={() => {}} onSaved={() => {}} />);
+
+    const input = screen.getByLabelText(/poster \/ cover image key/i);
+
+    expect(input).toHaveAccessibleDescription(/not available yet/i);
+    expect(input).toHaveAccessibleDescription(
+      /clearing this field leaves the current poster unchanged/i,
+    );
+  });
+
+  it('keeps the field editable and pre-filled from the existing row in edit mode', () => {
+    render(
+      <SeriesForm
+        mode="edit"
+        series={{
+          ...EXISTING_SERIES,
+          coverImageKey: 'covers/series-alpha.jpg',
+        }}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+
+    expect(screen.getByLabelText(/poster \/ cover image key/i)).toHaveValue(
+      'covers/series-alpha.jpg',
+    );
+  });
+});

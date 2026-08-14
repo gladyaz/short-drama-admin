@@ -216,7 +216,7 @@ export function SeriesForm({
             htmlFor="series-cover-image-key"
             className="text-sm font-medium text-text"
           >
-            Cover image key (optional)
+            Poster / cover image key (optional)
           </label>
           <input
             id="series-cover-image-key"
@@ -226,8 +226,26 @@ export function SeriesForm({
             }
             disabled={isSaving}
             placeholder="e.g. covers/series-104.jpg"
+            aria-describedby="series-cover-image-key-hint"
             className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
           />
+          {/* Truthful about the current contract on both counts: this field
+              points at an object that must ALREADY exist in storage (the
+              backend exposes no series-scoped upload endpoint), and an emptied
+              field is sent as `undefined`, i.e. omitted from the PATCH — the
+              backend has no documented way to CLEAR `coverImageKey`, so
+              blanking this input cannot remove a poster and must not look like
+              it does. See `docs/series-poster-contract-gap.md`. */}
+          <p
+            id="series-cover-image-key-hint"
+            className="text-xs text-text-muted"
+          >
+            Storage key of poster artwork that already exists in object storage.
+            Uploading artwork from this dashboard is not available yet — the
+            backend has no series poster upload endpoint. Clearing this field
+            leaves the current poster unchanged; removing a poster is not
+            supported yet either.
+          </p>
         </div>
 
         <div className="flex flex-col gap-1.5">

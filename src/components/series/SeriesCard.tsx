@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { SeriesDto } from '../../lib/api';
 import { ADMIN_ROLE, can } from '../../lib/auth/capabilities';
+import { hasPosterArtwork } from '../../lib/series/poster-state';
+import { SeriesPosterFrame } from './SeriesPosterFrame';
 
 interface SeriesCardProps {
   series: SeriesDto;
@@ -27,11 +29,24 @@ interface SeriesCardProps {
 
 /**
  * One series card in the Series list — REAL as of Slice #4 (work unit
- * 11F-6), backed by `GET /admin/series`. There is no series-level cover
- * *image URL* on the backend (only an opaque `coverImageKey`, no public CDN
- * URL-building convention documented for it), so the cover area always
- * renders a styled placeholder — never a fabricated image — and shows the
- * raw key as text when present.
+ * 11F-6), backed by `GET /admin/series`.
+ *
+ * POSTER PRESENTATION. The frame is a stable 2:3 portrait, matching the
+ * mobile Discover poster format, so every card keeps the same shape whether
+ * or not artwork exists. It renders a branded placeholder and NEVER a
+ * fabricated image, because the admin API genuinely cannot supply one:
+ * `SeriesDto` (`GET /admin/series`) exposes only the opaque
+ * `coverImageKey` — an R2 object key, unusable without credentials to sign
+ * it. A signed `coverUrl` exists ONLY on the public, unauthenticated
+ * `GET /series` (`SeriesPublicDto`), which omits archived series and any
+ * series with no published `drama` episodes — precisely the rows an admin
+ * most needs to fix — so it is deliberately NOT used as a backdoor preview
+ * source here. See `docs/series-poster-contract-gap.md`.
+ *
+ * Cover state is therefore conveyed textually — the `Poster key` row in the
+ * definition list below, always rendered in both states — never by color or
+ * imagery alone. The frame itself is decorative (`aria-hidden`), so that row
+ * is the single channel a screen reader announces.
  *
  * Delete requires an explicit two-step in-place confirmation (never a native
  * `window.confirm`, so it stays fully testable) before the real
@@ -62,40 +77,48 @@ export function SeriesCard({
 
   return (
     <article className="flex flex-col overflow-hidden rounded-lg border border-border bg-surface">
-      <div
-        aria-hidden="true"
-        className="flex aspect-video items-center justify-center bg-surface-muted text-xs font-medium uppercase tracking-wide text-text-muted"
-      >
-        No cover
-      </div>
-
       <div className="flex flex-1 flex-col gap-2 p-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="truncate text-base font-semibold text-text">
-              {series.title}
-            </h3>
-            {isArchived ? (
-              <span className="inline-flex items-center rounded-full border border-warning/50 px-2 py-0.5 text-xs font-medium text-warning">
-                Archived
-              </span>
-            ) : null}
-          </div>
-          <p className="truncate text-xs text-text-muted">ID: {series.id}</p>
-        </div>
+        {/* The poster sits beside the whole text column, not just the title,
+            so the 2:3 frame's height is used rather than leaving dead space. */}
+        <div className="flex gap-3">
+          <SeriesPosterFrame coverImageKey={series.coverImageKey} />
 
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-text-secondary">
-          <div>
-            <dt className="text-text-muted">Sort order</dt>
-            <dd>{series.sortOrder}</dd>
-          </div>
-          {series.coverImageKey ? (
-            <div className="col-span-2">
-              <dt className="text-text-muted">Cover key</dt>
-              <dd className="break-all">{series.coverImageKey}</dd>
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="truncate text-base font-semibold text-text">
+                  {series.title}
+                </h3>
+                {isArchived ? (
+                  <span className="inline-flex items-center rounded-full border border-warning/50 px-2 py-0.5 text-xs font-medium text-warning">
+                    Archived
+                  </span>
+                ) : null}
+              </div>
+              <p className="truncate text-xs text-text-muted">
+                ID: {series.id}
+              </p>
             </div>
-          ) : null}
-        </dl>
+
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-text-secondary">
+              <div>
+                <dt className="text-text-muted">Sort order</dt>
+                <dd>{series.sortOrder}</dd>
+              </div>
+              <div className="col-span-2">
+                <dt className="text-text-muted">Poster key</dt>
+                {/* The canonical, screen-reader-facing statement of poster
+                    state — the frame itself is decorative and `aria-hidden`,
+                    so this must always render, in words, in both states. */}
+                <dd className="break-all">
+                  {hasPosterArtwork(series.coverImageKey)
+                    ? series.coverImageKey
+                    : 'Not set'}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
 
         <Link
           to={`/media?seriesId=${encodeURIComponent(series.id)}`}
