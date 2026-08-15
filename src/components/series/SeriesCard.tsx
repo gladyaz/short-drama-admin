@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { SeriesDto } from '../../lib/api';
+import type { SeriesWithCoverDto } from '../../lib/api';
 import { ADMIN_ROLE, can } from '../../lib/auth/capabilities';
-import { hasPosterArtwork } from '../../lib/series/poster-state';
 import { SeriesPosterFrame } from './SeriesPosterFrame';
 
 interface SeriesCardProps {
-  series: SeriesDto;
-  onEdit: (series: SeriesDto) => void;
-  onArchive: (series: SeriesDto) => void;
-  onUnarchive: (series: SeriesDto) => void;
-  onDelete: (series: SeriesDto) => void;
+  series: SeriesWithCoverDto;
+  onEdit: (series: SeriesWithCoverDto) => void;
+  onArchive: (series: SeriesWithCoverDto) => void;
+  onUnarchive: (series: SeriesWithCoverDto) => void;
+  onDelete: (series: SeriesWithCoverDto) => void;
   isArchiving: boolean;
   isUnarchiving: boolean;
   isDeleting: boolean;
@@ -33,20 +32,18 @@ interface SeriesCardProps {
  *
  * POSTER PRESENTATION. The frame is a stable 2:3 portrait, matching the
  * mobile Discover poster format, so every card keeps the same shape whether
- * or not artwork exists. It renders a branded placeholder and NEVER a
- * fabricated image, because the admin API genuinely cannot supply one:
- * `SeriesDto` (`GET /admin/series`) exposes only the opaque
- * `coverImageKey` — an R2 object key, unusable without credentials to sign
- * it. A signed `coverUrl` exists ONLY on the public, unauthenticated
- * `GET /series` (`SeriesPublicDto`), which omits archived series and any
- * series with no published `drama` episodes — precisely the rows an admin
- * most needs to fix — so it is deliberately NOT used as a backdoor preview
- * source here. See `docs/series-poster-contract-gap.md`.
+ * or not artwork exists. Real artwork now renders here: `GET /admin/series`
+ * returns `SeriesWithCoverDto`, whose `coverUrl` is a signed R2 GET URL the
+ * backend mints (or `null`), correctly including archived and episode-less
+ * series. The opaque `coverImageKey` is never used as an image source, and a
+ * `coverUrl` that fails to load falls back to the branded placeholder rather
+ * than a broken-image icon.
  *
- * Cover state is therefore conveyed textually — the `Poster key` row in the
- * definition list below, always rendered in both states — never by color or
- * imagery alone. The frame itself is decorative (`aria-hidden`), so that row
- * is the single channel a screen reader announces.
+ * Cover state is ALSO conveyed textually — the `Poster` row in the definition
+ * list below, always rendered in both states — so it is never carried by
+ * imagery or color alone. The frame is decorative (`aria-hidden`) because it
+ * precedes the title in DOM order; that row is the channel a screen reader
+ * announces.
  *
  * Delete requires an explicit two-step in-place confirmation (never a native
  * `window.confirm`, so it stays fully testable) before the real
@@ -81,7 +78,11 @@ export function SeriesCard({
         {/* The poster sits beside the whole text column, not just the title,
             so the 2:3 frame's height is used rather than leaving dead space. */}
         <div className="flex gap-3">
-          <SeriesPosterFrame coverImageKey={series.coverImageKey} />
+          <SeriesPosterFrame
+            imageUrl={series.coverUrl}
+            alt={`Poster for ${series.title}`}
+            decorative
+          />
 
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <div className="min-w-0">
@@ -105,16 +106,14 @@ export function SeriesCard({
                 <dt className="text-text-muted">Sort order</dt>
                 <dd>{series.sortOrder}</dd>
               </div>
-              <div className="col-span-2">
-                <dt className="text-text-muted">Poster key</dt>
+              <div>
+                <dt className="text-text-muted">Poster</dt>
                 {/* The canonical, screen-reader-facing statement of poster
                     state — the frame itself is decorative and `aria-hidden`,
-                    so this must always render, in words, in both states. */}
-                <dd className="break-all">
-                  {hasPosterArtwork(series.coverImageKey)
-                    ? series.coverImageKey
-                    : 'Not set'}
-                </dd>
+                    so this must always render, in words, in both states. The
+                    opaque storage key is deliberately NOT shown: it is
+                    meaningless to an operator now that artwork renders. */}
+                <dd>{series.coverUrl === null ? 'Not set' : 'Uploaded'}</dd>
               </div>
             </dl>
           </div>

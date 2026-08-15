@@ -1,28 +1,31 @@
-import { useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import {
   ApiError,
   createSeries,
   updateSeries,
   type SeriesDto,
+  type SeriesWithCoverDto,
 } from '../../lib/api';
 import { Button } from '../ui/Button';
 import { FormActionBar } from '../ui/FormActionBar';
+import {
+  SeriesPosterManager,
+  type PosterActivity,
+} from './SeriesPosterManager';
 
 export interface SeriesFormValues {
   id: string;
   title: string;
-  coverImageKey: string;
   sortOrder: string;
 }
 
-function initialValues(series?: SeriesDto): SeriesFormValues {
+function initialValues(series?: SeriesWithCoverDto): SeriesFormValues {
   if (!series) {
-    return { id: '', title: '', coverImageKey: '', sortOrder: '' };
+    return { id: '', title: '', sortOrder: '' };
   }
   return {
     id: series.id,
     title: series.title,
-    coverImageKey: series.coverImageKey ?? '',
     sortOrder: String(series.sortOrder),
   };
 }
@@ -30,11 +33,23 @@ function initialValues(series?: SeriesDto): SeriesFormValues {
 interface SeriesFormProps {
   mode: 'create' | 'edit';
   /** Required when `mode === 'edit'`, to pre-fill and to target `updateSeries`. */
-  series?: SeriesDto;
+  series?: SeriesWithCoverDto;
   onClose: () => void;
   /** Called with the created/updated row once the real backend call succeeds. */
   onSaved: (series: SeriesDto) => void;
+  /**
+   * Called after a poster upload/removal succeeds. Separate from `onSaved`
+   * because poster changes are their own immediate backend transactions — they
+   * do not wait for, and are not part of, this form's Save.
+   */
+  onCoverChanged?: (series: SeriesWithCoverDto) => void;
+  /** Injectable upload adapter, forwarded to the poster manager for tests. */
+  posterUploadAdapter?: SeriesPosterManagerAdapter;
 }
+
+type SeriesPosterManagerAdapter = React.ComponentProps<
+  typeof SeriesPosterManager
+>['uploadAdapter'];
 
 /**
  * Validates the fields the form actually collects against the same
@@ -60,9 +75,6 @@ function validate(
   if (values.title.trim().length > 200) {
     return 'Title must be 200 characters or fewer.';
   }
-  if (values.coverImageKey.trim().length > 500) {
-    return 'Cover image key must be 500 characters or fewer.';
-  }
   if (values.sortOrder.trim().length > 0) {
     const parsed = Number(values.sortOrder);
     if (!Number.isInteger(parsed) || parsed < 0) {
@@ -83,10 +95,37 @@ export function SeriesForm({
   series,
   onClose,
   onSaved,
+  onCoverChanged,
+  posterUploadAdapter,
 }: SeriesFormProps) {
   const [values, setValues] = useState<SeriesFormValues>(initialValues(series));
   const [error, setError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  /**
+   * Poster changes are their own immediate backend transactions, so this form
+   * must never close out from under one. `isBusy` blocks Save/Cancel while a
+   * poster request is in flight; `hasPendingSelection` drives a visible
+   * warning, because closing the form would otherwise discard a staged image
+   * with no trace.
+   */
+  const [posterActivity, setPosterActivity] = useState<PosterActivity>({
+    isBusy: false,
+    hasPendingSelection: false,
+  });
+
+  // Stable identity: the panel reports activity from an effect that lists this
+  // callback in its deps, so an inline arrow here would re-run it every render.
+  const handlePosterActivityChange = useCallback(
+    (isBusy: boolean, hasPendingSelection: boolean) => {
+      setPosterActivity((current) =>
+        current.isBusy === isBusy &&
+        current.hasPendingSelection === hasPendingSelection
+          ? current
+          : { isBusy, hasPendingSelection },
+      );
+    },
+    [],
+  );
 
   function handleChange<K extends keyof SeriesFormValues>(
     field: K,
@@ -107,16 +146,18 @@ export function SeriesForm({
       return;
     }
 
-    const trimmedCover = values.coverImageKey.trim();
     const trimmedSortOrder = values.sortOrder.trim();
 
+    // `coverImageKey` is deliberately NOT part of this form's payload. A
+    // poster is set through the verified presign/upload/complete flow
+    // (`SeriesPosterManager`) and cleared through that same panel's explicit
+    // `{ coverImageKey: null }` PATCH — never by hand-typing a storage key.
     setIsSaving(true);
     try {
       const result =
         mode === 'edit' && series
           ? await updateSeries(series.id, {
               title: values.title.trim(),
-              coverImageKey: trimmedCover.length > 0 ? trimmedCover : undefined,
               sortOrder:
                 trimmedSortOrder.length > 0
                   ? Number(trimmedSortOrder)
@@ -125,7 +166,6 @@ export function SeriesForm({
           : await createSeries({
               id: values.id.trim(),
               title: values.title.trim(),
-              coverImageKey: trimmedCover.length > 0 ? trimmedCover : undefined,
               sortOrder:
                 trimmedSortOrder.length > 0
                   ? Number(trimmedSortOrder)
@@ -211,42 +251,24 @@ export function SeriesForm({
           />
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="series-cover-image-key"
-            className="text-sm font-medium text-text"
-          >
-            Poster / cover image key (optional)
-          </label>
-          <input
-            id="series-cover-image-key"
-            value={values.coverImageKey}
-            onChange={(event) =>
-              handleChange('coverImageKey', event.target.value)
-            }
-            disabled={isSaving}
-            placeholder="e.g. covers/series-104.jpg"
-            aria-describedby="series-cover-image-key-hint"
-            className="min-h-11 rounded-md border border-border bg-background px-3 py-2 text-text placeholder:text-text-muted focus:border-primary focus:outline-none"
+        {/* The raw `coverImageKey` input this form used to expose is gone: the
+            backend now offers a verified upload flow, so asking an admin to
+            hand-type an opaque R2 key would be strictly worse and could set a
+            key pointing at no real object. Backend support for the field is
+            untouched — this is a UX decision only. */}
+        {mode === 'edit' && series ? (
+          <SeriesPosterManager
+            series={series}
+            onCoverChanged={(updated) => onCoverChanged?.(updated)}
+            onActivityChange={handlePosterActivityChange}
+            uploadAdapter={posterUploadAdapter}
           />
-          {/* Truthful about the current contract on both counts: this field
-              points at an object that must ALREADY exist in storage (the
-              backend exposes no series-scoped upload endpoint), and an emptied
-              field is sent as `undefined`, i.e. omitted from the PATCH — the
-              backend has no documented way to CLEAR `coverImageKey`, so
-              blanking this input cannot remove a poster and must not look like
-              it does. See `docs/series-poster-contract-gap.md`. */}
-          <p
-            id="series-cover-image-key-hint"
-            className="text-xs text-text-muted"
-          >
-            Storage key of poster artwork that already exists in object storage.
-            Uploading artwork from this dashboard is not available yet — the
-            backend has no series poster upload endpoint. Clearing this field
-            leaves the current poster unchanged; removing a poster is not
-            supported yet either.
+        ) : (
+          <p className="rounded-md border border-dashed border-border bg-background p-3 text-xs text-text-secondary">
+            Create the series first, then reopen it to upload a poster — the
+            upload has to be attached to a series that already exists.
           </p>
-        </div>
+        )}
 
         <div className="flex flex-col gap-1.5">
           <label
@@ -272,10 +294,37 @@ export function SeriesForm({
           </p>
         ) : null}
 
+        {/* A staged poster is real work that closing this form would throw
+            away. Saying so is the difference between an informed choice and a
+            silent loss — the panel's own status says the image is unsaved,
+            but the operator's eyes are on the primary button down here. */}
+        {posterActivity.hasPendingSelection ? (
+          <p className="text-xs text-warning">
+            You picked a poster image but have not uploaded it yet. Save changes
+            and Cancel both close this form and discard it — upload it first to
+            keep it.
+          </p>
+        ) : null}
+
+        {/* Visible, not a `title` tooltip: browsers fire hover inconsistently
+            on disabled controls, and `title` is not announced on an element
+            that already has a text label. */}
+        {posterActivity.isBusy ? (
+          <p className="text-xs text-text-secondary">
+            Waiting for the poster change to finish before this form can be
+            saved.
+          </p>
+        ) : null}
+
         <FormActionBar>
-          <Button type="submit" disabled={isSaving}>
+          <Button type="submit" disabled={isSaving || posterActivity.isBusy}>
             {isSaving ? 'Saving…' : submitLabel}
           </Button>
+          {/* Cancel stays live even while a poster request is in flight.
+              `apiFetch` has no timeout, so disabling it would leave a stalled
+              presign/complete with no escape but a browser reload. Closing is
+              safe: unmounting aborts the transfer and suppresses every
+              post-hoc state write and the complete call. */}
           <Button
             type="button"
             variant="secondary"

@@ -91,6 +91,7 @@ export class XhrUploadAdapter implements UploadAdapter {
   upload({
     url,
     file,
+    contentType = UPLOAD_CONTENT_TYPE,
     onProgress,
     signal,
   }: UploadAdapterParams): Promise<void> {
@@ -102,7 +103,7 @@ export class XhrUploadAdapter implements UploadAdapter {
 
       const xhr = new XMLHttpRequest();
       xhr.open('PUT', url, true);
-      xhr.setRequestHeader('Content-Type', UPLOAD_CONTENT_TYPE);
+      xhr.setRequestHeader('Content-Type', contentType);
       xhr.timeout = UPLOAD_TIMEOUT_MS;
 
       function detachAbortListener(): void {

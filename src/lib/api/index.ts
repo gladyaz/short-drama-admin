@@ -7,7 +7,9 @@ export type { ApiRequestOptions } from './client';
 export { fetchWhoami, login, logout, refreshTokens } from './auth';
 export {
   archiveSeries,
+  completeSeriesCoverUpload,
   createSeries,
+  createSeriesCoverUpload,
   deleteSeries,
   fetchSeriesById,
   fetchSeriesList,
@@ -15,6 +17,8 @@ export {
   updateSeries,
 } from './series';
 export type {
+  CompleteSeriesCoverUploadInput,
+  CreateSeriesCoverUploadInput,
   CreateSeriesInput,
   ListSeriesParams,
   UpdateSeriesInput,
@@ -42,10 +46,12 @@ export type {
   AuthResponseDto,
   AuthUserDto,
   CreateMediaUploadResponseDto,
+  CreateSeriesCoverUploadResponseDto,
   KnownApiErrorCode,
   MediaAssetUploadResponseDto,
   MediaLifecycleState,
   PresignedUploadDto,
   SeriesDto,
+  SeriesWithCoverDto,
   VideoResponseDto,
 } from './types';

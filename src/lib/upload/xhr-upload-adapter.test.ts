@@ -151,6 +151,22 @@ describe('XhrUploadAdapter', () => {
     expect(xhr.sentBody).toBe(file);
   });
 
+  it('sends a caller-supplied Content-Type instead of the default', () => {
+    // Load-bearing, not cosmetic: the presigned URL's signature COVERS this
+    // header. A series cover is signed for its image type, so hardcoding the
+    // video default here would make every real poster PUT fail with
+    // SignatureDoesNotMatch. Asserted on the wire, not on the argument.
+    const adapter = new XhrUploadAdapter();
+
+    void adapter.upload({
+      url: PRESIGNED_URL,
+      file: makeFile(2048),
+      contentType: 'image/webp',
+    });
+
+    expect(latestXhr().requestHeaders.get('Content-Type')).toBe('image/webp');
+  });
+
   it('resolves once the PUT genuinely completes with a 2xx status', async () => {
     const adapter = new XhrUploadAdapter();
     const uploadPromise = adapter.upload({

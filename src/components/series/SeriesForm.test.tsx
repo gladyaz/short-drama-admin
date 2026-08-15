@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setAccessTokenProvider, type SeriesDto } from '../../lib/api';
+import { setAccessTokenProvider, type SeriesWithCoverDto } from '../../lib/api';
 import { ADMIN_ACCESS_TOKEN } from '../../test/handlers';
 import { server } from '../../test/server';
 import { SeriesForm } from './SeriesForm';
@@ -13,10 +13,11 @@ import { SeriesForm } from './SeriesForm';
  * pattern of registering the admin access token directly.
  */
 
-const EXISTING_SERIES: SeriesDto = {
+const EXISTING_SERIES: SeriesWithCoverDto = {
   id: 'series-alpha',
   title: 'Alpha Beginnings',
   coverImageKey: null,
+  coverUrl: null,
   sortOrder: 0,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
@@ -179,39 +180,106 @@ describe('SeriesForm (real, 11F-6)', () => {
 });
 
 /**
- * The poster field's accessible contract. The hint is the only place the UI
- * discloses two real limits of the current backend contract — no upload
- * endpoint, and no way to clear an existing key (see
- * `docs/series-poster-contract-gap.md`) — so its wiring to the input must not
- * be able to break silently.
+ * Poster placement in the form. The raw `coverImageKey` text input this form
+ * used to expose is gone: now that a verified upload flow exists, asking an
+ * admin to hand-type an opaque R2 key would be strictly worse and could point
+ * a series at an object that does not exist. Backend support for the field is
+ * untouched — this is a frontend UX decision.
  */
-describe('SeriesForm poster field accessibility', () => {
-  it('labels the poster field and describes it with the contract limits', () => {
-    render(<SeriesForm mode="create" onClose={() => {}} onSaved={() => {}} />);
-
-    const input = screen.getByLabelText(/poster \/ cover image key/i);
-
-    expect(input).toHaveAccessibleDescription(/not available yet/i);
-    expect(input).toHaveAccessibleDescription(
-      /clearing this field leaves the current poster unchanged/i,
+describe('SeriesForm poster placement', () => {
+  it('no longer asks an admin to type a raw storage key, in either mode', () => {
+    const { unmount } = render(
+      <SeriesForm mode="create" onClose={() => {}} onSaved={() => {}} />,
     );
-  });
+    expect(screen.queryByLabelText(/cover image key/i)).not.toBeInTheDocument();
+    unmount();
 
-  it('keeps the field editable and pre-filled from the existing row in edit mode', () => {
     render(
       <SeriesForm
         mode="edit"
-        series={{
-          ...EXISTING_SERIES,
-          coverImageKey: 'covers/series-alpha.jpg',
-        }}
+        series={EXISTING_SERIES}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
+    );
+    expect(screen.queryByLabelText(/cover image key/i)).not.toBeInTheDocument();
+  });
+
+  it('offers the real poster upload control when editing an existing series', () => {
+    render(
+      <SeriesForm
+        mode="edit"
+        series={EXISTING_SERIES}
         onClose={() => {}}
         onSaved={() => {}}
       />,
     );
 
-    expect(screen.getByLabelText(/poster \/ cover image key/i)).toHaveValue(
-      'covers/series-alpha.jpg',
+    expect(screen.getByLabelText(/choose an image/i)).toBeInTheDocument();
+  });
+
+  it('warns that Save changes would discard a staged poster, rather than dropping it silently', async () => {
+    render(
+      <SeriesForm
+        mode="edit"
+        series={EXISTING_SERIES}
+        onClose={() => {}}
+        onSaved={() => {}}
+      />,
     );
+
+    const file = new File(['bytes'], 'poster.png', { type: 'image/png' });
+    Object.defineProperty(file, 'size', { value: 2048 });
+    fireEvent.change(screen.getByLabelText(/choose an image/i), {
+      target: { files: [file] },
+    });
+
+    // The panel says the image is unsaved, but the operator's eyes are on the
+    // primary button — so the warning has to live down here too.
+    expect(
+      await screen.findByText(/have not uploaded it yet/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/discard it/i)).toBeInTheDocument();
+  });
+
+  it('blocks Save changes while a poster request is in flight, but keeps Cancel as an escape hatch', async () => {
+    // A never-settling transfer holds the panel in its busy phase.
+    const stalledAdapter = { upload: () => new Promise<void>(() => {}) };
+    render(
+      <SeriesForm
+        mode="edit"
+        series={EXISTING_SERIES}
+        onClose={() => {}}
+        onSaved={() => {}}
+        posterUploadAdapter={stalledAdapter}
+      />,
+    );
+
+    const file = new File(['bytes'], 'poster.png', { type: 'image/png' });
+    Object.defineProperty(file, 'size', { value: 2048 });
+    fireEvent.change(screen.getByLabelText(/choose an image/i), {
+      target: { files: [file] },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^upload poster$/i }));
+
+    // Submitting mid-flight would tear the panel out from under a request
+    // that is about to persist a cover, so Save is blocked…
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /save changes/i }),
+      ).toBeDisabled(),
+    );
+    // …but Cancel must stay live. `apiFetch` has no timeout, so disabling it
+    // too would leave a stalled request with no escape but a browser reload.
+    // Closing is safe: unmounting aborts the transfer and suppresses the
+    // complete call.
+    expect(screen.getByRole('button', { name: /^cancel$/i })).toBeEnabled();
+  });
+
+  it('explains that a poster is added after creation, rather than offering an upload with no series id', () => {
+    render(<SeriesForm mode="create" onClose={() => {}} onSaved={() => {}} />);
+
+    expect(screen.queryByLabelText(/choose an image/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/create the series first/i)).toBeInTheDocument();
   });
 });

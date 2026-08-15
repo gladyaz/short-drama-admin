@@ -39,6 +39,17 @@ export interface UploadAdapterParams {
   /** The presigned PUT URL returned by `POST /admin/media`'s `upload.url`. */
   url: string;
   file: File;
+  /**
+   * The `Content-Type` to send on the PUT. MUST equal the type the presigned
+   * URL's signature was minted for, or storage rejects the request — the
+   * header is part of what the signature covers.
+   *
+   * Defaults to `video/mp4` (`UPLOAD_CONTENT_TYPE`), the episode-source case
+   * this adapter was originally written for. Series cover uploads pass their
+   * own image MIME type here, since `POST /admin/series/:id/cover` signs with
+   * whichever of `image/jpeg`/`image/png`/`image/webp` was declared.
+   */
+  contentType?: string;
   onProgress?: (event: UploadProgressEvent) => void;
   /** Aborting this signal cancels the transfer; `upload()` then rejects with {@link UploadCancelledError}. */
   signal?: AbortSignal;

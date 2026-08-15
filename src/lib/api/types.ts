@@ -151,6 +151,36 @@ export interface SeriesDto {
   archivedAt: string | null;
 }
 
+/**
+ * The read-surface shape for `GET /admin/series`, `GET /admin/series/:id`, and
+ * `POST /admin/series/:id/cover/complete` (backend commit `3190d93`,
+ * `src/series/series.types.ts`) — `SeriesDto` plus a ready-to-use presigned
+ * `coverUrl`.
+ *
+ * Deliberately NOT returned by `POST /admin/series`, `PATCH /admin/series/:id`,
+ * or archive/unarchive: those still return the plain {@link SeriesDto}, because
+ * minting a signed URL on every write would be a needless R2 round trip. Any
+ * flow that mutates the cover through PATCH (i.e. removal) must therefore
+ * REFETCH a read path to obtain the authoritative `coverUrl`.
+ */
+export interface SeriesWithCoverDto extends SeriesDto {
+  /**
+   * A short-lived presigned R2 GET URL, or `null` when `coverImageKey` is
+   * unset — including for an archived or episode-less series, which this DTO
+   * reports truthfully rather than omitting. Never fabricated client-side.
+   */
+  coverUrl: string | null;
+}
+
+/**
+ * Response of `POST /admin/series/:id/cover` (presign-init). Carries only the
+ * presigned upload target: nothing is persisted on `Series` at presign time, so
+ * there is no updated series row to echo back.
+ */
+export interface CreateSeriesCoverUploadResponseDto {
+  upload: PresignedUploadDto;
+}
+
 /* ---------------------------------------------------------------------------
  * Public videos  (src/videos/video.types.ts)
  * ------------------------------------------------------------------------- */
@@ -220,6 +250,14 @@ export type KnownApiErrorCode =
   // the row stays `draft` and the same `complete-upload` call is retryable.
   | 'UPLOAD_SIZE_MISMATCH'
   | 'UPLOAD_CONTENT_TYPE_MISMATCH'
+  // Series cover upload contract (backend `3190d93`). All four are emitted by
+  // `POST /admin/series/:id/cover/complete`; on every one of them the backend
+  // leaves `Series.coverImageKey` completely untouched, so the previously
+  // saved poster stays authoritative.
+  | 'SERIES_COVER_KEY_INVALID'
+  | 'SERIES_COVER_KEY_SUPERSEDED'
+  | 'SERIES_COVER_CONTENT_TYPE_NOT_ALLOWED'
+  | 'SERIES_COVER_SIZE_OUT_OF_BOUND'
   // Envelope codes the exception filter emits for non-AppException errors.
   | 'HTTP_ERROR'
   | 'INTERNAL_ERROR';

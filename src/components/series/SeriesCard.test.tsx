@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import type { SeriesDto } from '../../lib/api';
+import type { SeriesWithCoverDto } from '../../lib/api';
 import { SOCIAL_MEDIA_OPERATOR_ROLE } from '../../lib/auth/capabilities';
 import { SeriesCard } from './SeriesCard';
 
@@ -13,17 +13,22 @@ import { SeriesCard } from './SeriesCard';
  * `AuthContext` — see the prop's own doc on `SeriesCard.tsx`.
  */
 
-const SERIES: SeriesDto = {
+const SERIES: SeriesWithCoverDto = {
   id: 'series-alpha',
   title: 'Alpha Beginnings',
   coverImageKey: null,
+  coverUrl: null,
   sortOrder: 0,
   createdAt: '2026-01-01T00:00:00.000Z',
   updatedAt: '2026-01-01T00:00:00.000Z',
   archivedAt: null,
 };
 
-const ARCHIVED_SERIES: SeriesDto = {
+/** Stand-in for the signed R2 GET URL the backend mints. Never dereferenced. */
+const SIGNED_COVER_URL =
+  'https://storage.example/covers/series-alpha.jpg?signed=1';
+
+const ARCHIVED_SERIES: SeriesWithCoverDto = {
   ...SERIES,
   archivedAt: '2026-06-01T00:00:00.000Z',
 };
@@ -128,54 +133,106 @@ describe('SeriesCard role gating (11C-R5)', () => {
 });
 
 /**
- * Poster presentation. The admin API exposes only `coverImageKey` (an opaque
- * R2 key), never a signed URL — see `docs/series-poster-contract-gap.md` — so
- * these tests pin the honest behavior: poster status stated in words in both
- * states, and never a fabricated image.
+ * Poster presentation. `GET /admin/series` now returns `SeriesWithCoverDto`
+ * with a signed `coverUrl`, so the card renders REAL artwork. These tests pin
+ * the three states that matter operationally — no cover, cover, and a cover
+ * whose URL fails to load — plus the rule that poster state is always stated
+ * in words, never carried by imagery alone.
  */
 describe('SeriesCard poster presentation', () => {
-  const SERIES_WITH_COVER: SeriesDto = {
+  const SERIES_WITH_COVER: SeriesWithCoverDto = {
     ...SERIES,
-    coverImageKey: 'covers/series-alpha.jpg',
+    coverImageKey: 'admin-series/series-alpha/cover/abc',
+    coverUrl: SIGNED_COVER_URL,
   };
 
   function posterFrame(container: HTMLElement): HTMLElement | null {
     return container.querySelector('[data-poster-state]');
   }
 
-  it('states "Not set" in words, and marks the frame empty, when the series has no cover', () => {
+  it('states "Not set" in words, and shows the placeholder, when coverUrl is null', () => {
     const { container } = renderCard();
 
-    expect(screen.getByText('Poster key')).toBeInTheDocument();
+    expect(screen.getByText('Poster')).toBeInTheDocument();
     expect(screen.getByText('Not set')).toBeInTheDocument();
+    expect(posterFrame(container)).toHaveAttribute(
+      'data-poster-state',
+      'empty',
+    );
+    expect(container.querySelector('img')).toBeNull();
+  });
+
+  it('renders the real poster image from the signed coverUrl', () => {
+    const { container } = renderCard({ series: SERIES_WITH_COVER });
+
+    const image = container.querySelector('img');
+    expect(image).not.toBeNull();
+    expect(image).toHaveAttribute('src', SIGNED_COVER_URL);
+    expect(screen.getByText('Uploaded')).toBeInTheDocument();
+    expect(posterFrame(container)).toHaveAttribute('data-poster-state', 'set');
+  });
+
+  it('never renders the opaque storage key as text', () => {
+    renderCard({ series: SERIES_WITH_COVER });
+
+    expect(
+      screen.queryByText('admin-series/series-alpha/cover/abc'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('falls back to the branded placeholder when the cover image fails to load', () => {
+    const { container } = renderCard({ series: SERIES_WITH_COVER });
+
+    const image = container.querySelector('img');
+    expect(image).not.toBeNull();
+    fireEvent.error(image!);
+
+    // No broken-image icon: the <img> is dropped for the placeholder.
+    expect(container.querySelector('img')).toBeNull();
     expect(posterFrame(container)).toHaveAttribute(
       'data-poster-state',
       'empty',
     );
   });
 
-  it('shows the storage key in words, and marks the frame set, when a cover key exists', () => {
-    const { container } = renderCard({ series: SERIES_WITH_COVER });
+  it('keeps the rest of the card working when the cover image fails to load', () => {
+    const { container } = renderCard({
+      series: SERIES_WITH_COVER,
+      role: 'admin',
+    });
 
-    expect(screen.getByText('covers/series-alpha.jpg')).toBeInTheDocument();
-    expect(screen.queryByText('Not set')).not.toBeInTheDocument();
-    expect(posterFrame(container)).toHaveAttribute('data-poster-state', 'set');
+    fireEvent.error(container.querySelector('img')!);
+
+    expect(
+      screen.getByRole('heading', { name: 'Alpha Beginnings' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^edit$/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: /view episodes/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the frame at a fixed 2:3 ratio in both states', () => {
+    const { container: withCover } = renderCard({ series: SERIES_WITH_COVER });
+    const { container: withoutCover } = renderCard();
+
+    for (const container of [withCover, withoutCover]) {
+      expect(posterFrame(container)!.className).toContain('aspect-[2/3]');
+      // `self-start` stops a taller flex sibling from overriding the ratio;
+      // `overflow-hidden` + object-cover is what crops rather than stretches.
+      expect(posterFrame(container)!.className).toContain('self-start');
+      expect(posterFrame(container)!.className).toContain('overflow-hidden');
+    }
   });
 
   it('keeps the decorative frame out of the accessibility tree, leaving the text row as the only announced channel', () => {
     const { container } = renderCard({ series: SERIES_WITH_COVER });
 
     expect(posterFrame(container)).toHaveAttribute('aria-hidden', 'true');
-    expect(screen.getByText('Poster key')).toBeInTheDocument();
+    expect(screen.getByText('Poster')).toBeInTheDocument();
   });
 
-  it('never renders an <img> element, since a storage key is not a usable image URL', () => {
-    const { container } = renderCard({ series: SERIES_WITH_COVER });
-
-    expect(container.querySelector('img')).toBeNull();
-  });
-
-  it('keeps title, ID, and every action usable when a cover key is present (no poster-driven regression)', () => {
+  it('keeps title, ID, and every action usable when a cover exists (no poster-driven regression)', () => {
     renderCard({ series: SERIES_WITH_COVER, role: 'admin' });
 
     expect(
@@ -191,21 +248,7 @@ describe('SeriesCard poster presentation', () => {
     ).toBeInTheDocument();
   });
 
-  it('keeps the frame and the text row in agreement for a whitespace-only cover key', () => {
-    const { container } = renderCard({
-      series: { ...SERIES, coverImageKey: '   ' },
-    });
-
-    // Both must read "no poster" — a blank-looking key beside a "poster set"
-    // frame would be a contradiction the admin cannot resolve.
-    expect(posterFrame(container)).toHaveAttribute(
-      'data-poster-state',
-      'empty',
-    );
-    expect(screen.getByText('Not set')).toBeInTheDocument();
-  });
-
-  it('renders without crashing for an archived series that has a cover key', () => {
+  it('renders an archived series that has a cover without crashing', () => {
     const { container } = renderCard({
       series: { ...SERIES_WITH_COVER, archivedAt: '2026-06-01T00:00:00.000Z' },
     });

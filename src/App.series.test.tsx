@@ -429,3 +429,219 @@ describe('Series management (11F-6)', () => {
     expect(screen.getByText('Alpha Beginnings')).toBeInTheDocument();
   });
 });
+
+/**
+ * The poster flow driven through the real page, not a component in isolation:
+ * this is what proves a successful upload actually REFETCHES the series list,
+ * so the card ends up showing the backend's signed `coverUrl` rather than the
+ * local preview blob.
+ */
+describe('Series poster management (end to end)', () => {
+  const PRESIGNED_URL = 'https://storage.example/put?sig=1';
+  const SERVER_KEY = 'admin-series/series-alpha/cover/k1';
+  const NEW_COVER_URL = 'https://storage.example/new.jpg?signed=1';
+
+  beforeEach(() => {
+    window.history.pushState({}, '', '/');
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(() => 'blob:mock/app-1'),
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      writable: true,
+      value: vi.fn(),
+    });
+  });
+
+  async function openAlphaEditor(): Promise<void> {
+    await loginAndOpenSeries();
+    await screen.findByRole('heading', { name: /^series$/i });
+
+    const alphaCard = screen
+      .getAllByRole('article')
+      .find((card) => within(card).queryByText('Alpha Beginnings'));
+    fireEvent.click(
+      within(alphaCard!).getByRole('button', { name: /^edit$/i }),
+    );
+  }
+
+  it('uploads a poster and refetches the list so the card shows the server cover', async () => {
+    let listRequests = 0;
+    let coverSaved = false;
+
+    server.use(
+      http.get('*/admin/series', () => {
+        listRequests += 1;
+        const rows = ADMIN_SERIES_FIXTURE.filter(
+          (row) => row.archivedAt === null,
+        ).map((row) =>
+          row.id === 'series-alpha' && coverSaved
+            ? { ...row, coverImageKey: SERVER_KEY, coverUrl: NEW_COVER_URL }
+            : row,
+        );
+        return HttpResponse.json(rows, { status: 200 });
+      }),
+      http.post('*/admin/series/series-alpha/cover', () =>
+        HttpResponse.json(
+          {
+            upload: {
+              url: PRESIGNED_URL,
+              key: SERVER_KEY,
+              expiresAt: '2026-08-15T00:15:00.000Z',
+            },
+          },
+          { status: 201 },
+        ),
+      ),
+      // The direct-to-storage PUT. Intercepted so no real network call is
+      // made, but the app still performs a genuine PUT to the issued URL.
+      http.put(PRESIGNED_URL, () => new HttpResponse(null, { status: 200 })),
+      http.post('*/admin/series/series-alpha/cover/complete', () => {
+        coverSaved = true;
+        const row = ADMIN_SERIES_FIXTURE.find((s) => s.id === 'series-alpha')!;
+        return HttpResponse.json(
+          { ...row, coverImageKey: SERVER_KEY, coverUrl: NEW_COVER_URL },
+          { status: 200 },
+        );
+      }),
+    );
+
+    await openAlphaEditor();
+
+    const fileInput = await screen.findByLabelText(/choose an image/i);
+    const file = new File(['bytes'], 'poster.png', { type: 'image/png' });
+    Object.defineProperty(file, 'size', { value: 2048 });
+    fireEvent.change(fileInput, { target: { files: [file] } });
+
+    const listRequestsBeforeUpload = listRequests;
+    fireEvent.click(screen.getByRole('button', { name: /^upload poster$/i }));
+
+    // The list is refetched (invalidated), never reloaded.
+    await waitFor(() =>
+      expect(listRequests).toBeGreaterThan(listRequestsBeforeUpload),
+    );
+
+    // And a card now shows the AUTHORITATIVE server URL, not the blob preview.
+    await waitFor(() => {
+      const images = screen
+        .getAllByRole('article')
+        .flatMap((card) => Array.from(card.querySelectorAll('img')));
+      expect(
+        images.some((img) => img.getAttribute('src') === NEW_COVER_URL),
+      ).toBe(true);
+    });
+  });
+
+  it('discards a staged poster when Edit is retargeted at another series, instead of uploading it onto that series', async () => {
+    const presignedFor: string[] = [];
+    server.use(
+      http.get('*/admin/series', () =>
+        HttpResponse.json(
+          ADMIN_SERIES_FIXTURE.filter((row) => row.archivedAt === null),
+          { status: 200 },
+        ),
+      ),
+      http.post('*/admin/series/:id/cover', ({ params }) => {
+        presignedFor.push(String(params.id));
+        return HttpResponse.json(
+          {
+            upload: {
+              url: PRESIGNED_URL,
+              key: SERVER_KEY,
+              expiresAt: '2026-08-15T00:15:00.000Z',
+            },
+          },
+          { status: 201 },
+        );
+      }),
+    );
+
+    await loginAndOpenSeries();
+    await screen.findByRole('heading', { name: /^series$/i });
+
+    function cardFor(title: string): HTMLElement {
+      return screen
+        .getAllByRole('article')
+        .find((card) => within(card).queryByText(title))!;
+    }
+
+    // Stage a poster against Alpha…
+    fireEvent.click(
+      within(cardFor('Alpha Beginnings')).getByRole('button', {
+        name: /^edit$/i,
+      }),
+    );
+    const file = new File(['bytes'], 'alpha.png', { type: 'image/png' });
+    Object.defineProperty(file, 'size', { value: 2048 });
+    fireEvent.change(await screen.findByLabelText(/choose an image/i), {
+      target: { files: [file] },
+    });
+    expect(
+      screen.getByRole('button', { name: /^upload poster$/i }),
+    ).toBeInTheDocument();
+
+    // …then retarget Edit at Beta without closing the form.
+    fireEvent.click(
+      within(cardFor('Beta Origins')).getByRole('button', { name: /^edit$/i }),
+    );
+
+    // Alpha's staged file must NOT survive onto Beta's panel: uploading it
+    // would silently overwrite Beta's cover with an image chosen for Alpha.
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('button', { name: /^upload poster$/i }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('poster-status')).toHaveTextContent(
+      /no poster saved/i,
+    );
+    expect(presignedFor).toEqual([]);
+  });
+
+  it('removes a poster through the real PATCH and falls back to the placeholder', async () => {
+    let coverPresent = true;
+    let patchBody: unknown;
+
+    server.use(
+      http.get('*/admin/series', () =>
+        HttpResponse.json(
+          ADMIN_SERIES_FIXTURE.filter((row) => row.archivedAt === null).map(
+            (row) =>
+              row.id === 'series-alpha' && coverPresent
+                ? { ...row, coverImageKey: SERVER_KEY, coverUrl: NEW_COVER_URL }
+                : row,
+          ),
+          { status: 200 },
+        ),
+      ),
+      http.patch('*/admin/series/series-alpha', async ({ request }) => {
+        patchBody = await request.json();
+        coverPresent = false;
+        const row = ADMIN_SERIES_FIXTURE.find((s) => s.id === 'series-alpha')!;
+        return HttpResponse.json(
+          { ...row, coverImageKey: null },
+          { status: 200 },
+        );
+      }),
+    );
+
+    await openAlphaEditor();
+
+    fireEvent.click(
+      await screen.findByRole('button', { name: /^remove poster$/i }),
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: /confirm remove poster/i }),
+    );
+
+    await waitFor(() => expect(patchBody).toEqual({ coverImageKey: null }));
+    // The panel falls back to the placeholder rather than a stale image.
+    await waitFor(() =>
+      expect(screen.getByTestId('poster-status')).toHaveTextContent(
+        /no poster saved/i,
+      ),
+    );
+  });
+});

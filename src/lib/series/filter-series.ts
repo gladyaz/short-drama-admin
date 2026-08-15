@@ -8,10 +8,10 @@ import type { SeriesDto } from '../api';
  * `category` field (unlike the old client-derived `AdminSeriesSummary`), so
  * there is no category filter here.
  */
-export function filterSeries(
-  series: readonly SeriesDto[],
+export function filterSeries<T extends SeriesDto>(
+  series: readonly T[],
   query: string,
-): SeriesDto[] {
+): T[] {
   const normalizedQuery = query.trim().toLowerCase();
   if (normalizedQuery.length === 0) {
     return [...series];

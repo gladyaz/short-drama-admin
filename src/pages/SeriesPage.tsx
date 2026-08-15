@@ -12,7 +12,7 @@ import {
   deleteSeries,
   fetchSeriesList,
   unarchiveSeries,
-  type SeriesDto,
+  type SeriesWithCoverDto,
 } from '../lib/api';
 import { can } from '../lib/auth/capabilities';
 import { filterSeries } from '../lib/series/filter-series';
@@ -20,7 +20,7 @@ import { filterSeries } from '../lib/series/filter-series';
 const SERIES_LIST_QUERY_KEY = ['admin', 'series', 'list'] as const;
 
 type FormState =
-  { mode: 'create' } | { mode: 'edit'; series: SeriesDto } | null;
+  { mode: 'create' } | { mode: 'edit'; series: SeriesWithCoverDto } | null;
 
 interface DeleteError {
   seriesId: string;
@@ -52,15 +52,15 @@ export default function SeriesPage() {
   }
 
   const archiveMutation = useMutation({
-    mutationFn: (series: SeriesDto) => archiveSeries(series.id),
+    mutationFn: (series: SeriesWithCoverDto) => archiveSeries(series.id),
     onSuccess: invalidateList,
   });
   const unarchiveMutation = useMutation({
-    mutationFn: (series: SeriesDto) => unarchiveSeries(series.id),
+    mutationFn: (series: SeriesWithCoverDto) => unarchiveSeries(series.id),
     onSuccess: invalidateList,
   });
   const deleteMutation = useMutation({
-    mutationFn: (series: SeriesDto) => deleteSeries(series.id),
+    mutationFn: (series: SeriesWithCoverDto) => deleteSeries(series.id),
     onSuccess: () => {
       setDeleteError(null);
       invalidateList();
@@ -92,13 +92,29 @@ export default function SeriesPage() {
     [data, query],
   );
 
-  function handleDelete(series: SeriesDto): void {
+  function handleDelete(series: SeriesWithCoverDto): void {
     setDeleteError(null);
     deleteMutation.mutate(series);
   }
 
   function handleFormSaved(): void {
     setFormState(null);
+    invalidateList();
+  }
+
+  /**
+   * A poster upload/removal is its own immediate backend transaction, so
+   * unlike `handleFormSaved` this does NOT close the form — the admin stays in
+   * the panel and sees the result. `updated` is the authoritative row the
+   * backend just returned, so the open form is re-seeded from it directly
+   * while the list refetches in the background.
+   */
+  function handleCoverChanged(updated: SeriesWithCoverDto): void {
+    setFormState((current) =>
+      current?.mode === 'edit' && current.series.id === updated.id
+        ? { mode: 'edit', series: updated }
+        : current,
+    );
     invalidateList();
   }
 
@@ -149,10 +165,24 @@ export default function SeriesPage() {
 
       {formState ? (
         <SeriesForm
+          /*
+           * Identity, not just a list-diffing hint. Without a `key`, switching
+           * Edit from series A to series B reconciles the SAME fiber, so the
+           * form and its poster panel keep A's staged file, blob preview, and
+           * form values while `series` silently becomes B — uploading would
+           * then write A's image onto B's cover. Keying on the series id
+           * remounts with clean state instead. `handleCoverChanged` re-seeds
+           * the same id, so a successful upload does not remount the panel
+           * out from under the operator.
+           */
+          key={
+            formState.mode === 'edit' ? `edit:${formState.series.id}` : 'create'
+          }
           mode={formState.mode}
           series={formState.mode === 'edit' ? formState.series : undefined}
           onClose={() => setFormState(null)}
           onSaved={handleFormSaved}
+          onCoverChanged={handleCoverChanged}
         />
       ) : null}
 

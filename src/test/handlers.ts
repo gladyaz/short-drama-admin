@@ -6,7 +6,7 @@ import type {
   ApiErrorBody,
   AuthResponseDto,
   CreateMediaUploadResponseDto,
-  SeriesDto,
+  SeriesWithCoverDto,
 } from '../lib/api';
 
 /**
@@ -396,11 +396,19 @@ function createMediaUploadResponse(
 
 export const SERIES_ARCHIVED_ID = 'series-archived';
 
+/**
+ * Mirrors what `GET /admin/series` really returns at backend `3190d93`: a
+ * `SeriesWithCoverDto`, i.e. `SeriesDto` PLUS a signed `coverUrl` (or `null`).
+ * Omitting `coverUrl` here would make the mock quietly weaker than the real
+ * contract and let a missing-field bug pass unnoticed.
+ */
 function seriesFixture(
-  overrides: Partial<SeriesDto> & Pick<SeriesDto, 'id' | 'title'>,
-): SeriesDto {
+  overrides: Partial<SeriesWithCoverDto> &
+    Pick<SeriesWithCoverDto, 'id' | 'title'>,
+): SeriesWithCoverDto {
   return {
     coverImageKey: null,
+    coverUrl: null,
     sortOrder: 0,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
@@ -409,7 +417,7 @@ function seriesFixture(
   };
 }
 
-export const ADMIN_SERIES_FIXTURE: SeriesDto[] = [
+export const ADMIN_SERIES_FIXTURE: SeriesWithCoverDto[] = [
   seriesFixture({
     id: SERIES_ALPHA_ID,
     title: 'Alpha Beginnings',
