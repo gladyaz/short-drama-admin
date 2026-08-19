@@ -1,5 +1,5 @@
 import type { AdminMediaDto } from '../api';
-import { resolveAccessTier, type EpisodeTier } from './free-tier';
+import type { EpisodeTier } from './access-tier';
 import {
   availableRealTransition,
   type RealMediaTransition,
@@ -21,6 +21,11 @@ export interface EpisodeRowModel {
   isTransitioning: boolean;
   isChangingTier: boolean;
   transition: RealMediaTransition | null;
+  /**
+   * The backend-resolved `AdminMediaDto.accessTier`, passed through as-is —
+   * NOT derived client-side. `episodeNumber` and `accessTierOverride` play
+   * no part here; only the backend knows (and reports) the effective result.
+   */
   effectiveTier: EpisodeTier;
 }
 
@@ -34,6 +39,6 @@ export function buildRowModel(
     isTransitioning: pendingTransitionId === episode.id,
     isChangingTier: pendingTierId === episode.id,
     transition: availableRealTransition(episode.lifecycleState),
-    effectiveTier: resolveAccessTier(episode),
+    effectiveTier: episode.accessTier,
   };
 }

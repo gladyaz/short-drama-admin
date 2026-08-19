@@ -93,6 +93,7 @@ function mediaRow(
     width: null,
     height: null,
     accessTierOverride: 'free',
+    accessTier: 'free',
     ...overrides,
   };
 }
@@ -113,7 +114,7 @@ describe('Episode/media management (11F-6)', () => {
       .closest('tr') as HTMLElement;
     expect(within(publishedRow).getByText('1')).toBeInTheDocument();
     expect(
-      within(publishedRow).getByLabelText(/effective tier: free/i),
+      within(publishedRow).getByLabelText(/effective access: free/i),
     ).toBeInTheDocument();
     expect(within(publishedRow).getByText(/^published$/i)).toBeInTheDocument();
 
@@ -124,7 +125,7 @@ describe('Episode/media management (11F-6)', () => {
     // mention elsewhere on the page.
     expect(within(draftRow).getByText('Draft')).toBeInTheDocument();
     expect(
-      within(draftRow).getByLabelText(/effective tier: premium/i),
+      within(draftRow).getByLabelText(/effective access: premium/i),
     ).toBeInTheDocument();
     // draft has no real transition (draft -> ready happens via
     // complete-upload, out of scope) — no Publish/Unpublish button.
@@ -203,7 +204,7 @@ describe('Episode/media management (11F-6)', () => {
     await loginAndOpenMedia();
     await screen.findByRole('heading', { name: /episodes \/ media/i });
 
-    fireEvent.change(screen.getByLabelText(/filter by tier/i), {
+    fireEvent.change(screen.getByLabelText(/filter by access override/i), {
       target: { value: 'premium' },
     });
 
@@ -248,7 +249,7 @@ describe('Episode/media management (11F-6)', () => {
     await loginAndOpenMedia();
     await screen.findByRole('heading', { name: /episodes \/ media/i });
 
-    fireEvent.change(screen.getByLabelText(/filter by tier/i), {
+    fireEvent.change(screen.getByLabelText(/filter by access override/i), {
       target: { value: 'premium' },
     });
     await waitFor(() =>
@@ -328,7 +329,7 @@ describe('Episode/media management (11F-6)', () => {
       .getByText('Alpha Beginnings')
       .closest('tr') as HTMLElement;
     fireEvent.change(
-      within(row).getByLabelText(/set access tier for alpha beginnings/i),
+      within(row).getByLabelText(/access override for alpha beginnings/i),
       { target: { value: 'premium' } },
     );
 
@@ -574,5 +575,230 @@ describe('Episode/media management (11F-6)', () => {
       await screen.findByRole('heading', { name: /episodes \/ media/i }),
     ).toBeInTheDocument();
     expect(screen.getByText('Alpha Beginnings')).toBeInTheDocument();
+  });
+});
+
+/**
+ * Effective access vs. override, end to end (backend checkpoint `3c72516`).
+ *
+ * `AdminMediaDto` carries BOTH `accessTier` (the authoritative EFFECTIVE
+ * result — what users currently receive) and `accessTierOverride` (the admin
+ * POLICY input). These tests drive the real save path through the rendered
+ * UI and assert the dashboard displays exactly what the backend returned,
+ * never a locally recomputed answer.
+ *
+ * The fixtures below deliberately DIVERGE from every value the client could
+ * have derived from — `episodeNumber`, `accessTierOverride`, and the deleted
+ * `FREE_EPISODE_LIMIT` rule — so any reintroduced client-side policy fails
+ * these tests instead of silently agreeing with the backend.
+ */
+describe('Effective access vs. override (backend 3c72516)', () => {
+  beforeEach(() => {
+    window.history.pushState({}, '', '/');
+  });
+
+  function tierRow(overrides: Partial<AdminMediaDto> = {}): AdminMediaDto {
+    return mediaRow('video-alpha-1', 'Alpha Beginnings', overrides);
+  }
+
+  function listOf(items: AdminMediaDto[]) {
+    return HttpResponse.json(
+      { items, total: items.length, page: 1, pageSize: 20 },
+      { status: 200 },
+    );
+  }
+
+  function alphaRow(): HTMLElement {
+    return screen.getByText('Alpha Beginnings').closest('tr') as HTMLElement;
+  }
+
+  function overrideSelect(row: HTMLElement): HTMLSelectElement {
+    return within(row).getByLabelText(
+      /access override for alpha beginnings/i,
+    ) as HTMLSelectElement;
+  }
+
+  function selectedOptionText(select: HTMLSelectElement): string | null {
+    return select.options[select.selectedIndex]?.textContent ?? null;
+  }
+
+  it('saving an override refetches the authoritative row and displays the RETURNED accessTier and accessTierOverride — not a client-derived one', async () => {
+    // Episode 1, currently forced Free. The admin clears the override back to
+    // "Default", and the backend's default policy resolves this episode to
+    // PREMIUM. That answer is underivable client-side three times over:
+    //   - `episodeNumber` is 1, and the deleted FREE_EPISODE_LIMIT rule
+    //     (episodeNumber <= 5 -> free) would have said "Free".
+    //   - `accessTierOverride` comes back `null`, which answers nothing.
+    //   - the pre-save effective value was "Free".
+    // Only reading the backend's `accessTier` produces "Premium" here.
+    let patchBody: Record<string, unknown> | undefined;
+    let listCallCount = 0;
+
+    server.use(
+      http.get('*/admin/media', () => {
+        listCallCount += 1;
+        return listOf([
+          listCallCount === 1
+            ? tierRow({
+                episodeNumber: 1,
+                accessTierOverride: 'free',
+                accessTier: 'free',
+              })
+            : tierRow({
+                episodeNumber: 1,
+                accessTierOverride: null,
+                accessTier: 'premium',
+              }),
+        ]);
+      }),
+      http.patch(
+        '*/admin/media/video-alpha-1/access-tier',
+        async ({ request }) => {
+          patchBody = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json(
+            tierRow({
+              episodeNumber: 1,
+              accessTierOverride: null,
+              accessTier: 'premium',
+            }),
+            { status: 200 },
+          );
+        },
+      ),
+    );
+
+    await loginAndOpenMedia();
+    await screen.findByRole('heading', { name: /episodes \/ media/i });
+
+    // Pre-save authoritative state.
+    expect(
+      within(alphaRow()).getByLabelText(/effective access: free/i),
+    ).toHaveTextContent('Free');
+    expect(selectedOptionText(overrideSelect(alphaRow()))).toBe('Force Free');
+
+    fireEvent.change(overrideSelect(alphaRow()), {
+      target: { value: 'default' },
+    });
+
+    // Clearing the override sends the explicit `null` the route requires.
+    await waitFor(() => expect(patchBody).toEqual({ tier: null }));
+
+    // Post-save: the effective badge shows the backend's PREMIUM, and the
+    // override shows Default. A client that re-derived from episodeNumber,
+    // from the null override, or from the old free-episode rule would render
+    // "Free" here.
+    expect(
+      await screen.findByLabelText(/effective access: premium/i),
+    ).toHaveTextContent('Premium');
+    expect(selectedOptionText(overrideSelect(alphaRow()))).toBe('Default');
+    expect(
+      within(alphaRow()).queryByLabelText(/effective access: free/i),
+    ).not.toBeInTheDocument();
+    // The list really was refetched from the backend, not patched in place.
+    expect(listCallCount).toBeGreaterThan(1);
+  });
+
+  it('a failed override PATCH surfaces the normal admin error alert and leaves the previous authoritative values untouched', async () => {
+    server.use(
+      http.get('*/admin/media', () =>
+        listOf([
+          tierRow({
+            episodeNumber: 1,
+            accessTierOverride: 'free',
+            accessTier: 'free',
+          }),
+        ]),
+      ),
+      http.patch('*/admin/media/video-alpha-1/access-tier', () =>
+        HttpResponse.json(
+          {
+            statusCode: 500,
+            code: 'INTERNAL_ERROR',
+            message: 'Access tier update failed',
+          },
+          { status: 500 },
+        ),
+      ),
+    );
+
+    await loginAndOpenMedia();
+    await screen.findByRole('heading', { name: /episodes \/ media/i });
+
+    fireEvent.change(overrideSelect(alphaRow()), {
+      target: { value: 'premium' },
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(
+      /access tier update failed|could not update the access tier/i,
+    );
+
+    // Nothing optimistic survived the failure: both the effective badge and
+    // the override control still report the last authoritative values.
+    expect(
+      within(alphaRow()).getByLabelText(/effective access: free/i),
+    ).toHaveTextContent('Free');
+    expect(
+      within(alphaRow()).queryByLabelText(/effective access: premium/i),
+    ).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(selectedOptionText(overrideSelect(alphaRow()))).toBe('Force Free'),
+    );
+  });
+
+  it('with Default override, effective access can be Premium on an EARLY episode and Free on a LATE one — both taken from the backend', async () => {
+    // Episode 2 -> Premium contradicts the old "early episodes are free" rule;
+    // episode 8 -> Free contradicts the old "later episodes are premium" rule.
+    // Both rows carry a `null` (Default) override, so the ONLY source for
+    // either badge is the backend's `accessTier`.
+    server.use(
+      http.get('*/admin/media', () =>
+        listOf([
+          mediaRow('video-early-premium', 'Early Premium Default', {
+            episodeNumber: 2,
+            accessTierOverride: null,
+            accessTier: 'premium',
+          }),
+          mediaRow('video-late-free', 'Late Free Default', {
+            episodeNumber: 8,
+            accessTierOverride: null,
+            accessTier: 'free',
+          }),
+        ]),
+      ),
+    );
+
+    await loginAndOpenMedia();
+    await screen.findByRole('heading', { name: /episodes \/ media/i });
+
+    const earlyRow = (await screen.findByText('Early Premium Default')).closest(
+      'tr',
+    ) as HTMLElement;
+    expect(within(earlyRow).getByText('2')).toBeInTheDocument();
+    expect(
+      within(earlyRow).getByLabelText(/effective access: premium/i),
+    ).toHaveTextContent('Premium');
+    expect(
+      selectedOptionText(
+        within(earlyRow).getByLabelText(
+          /access override for early premium default/i,
+        ) as HTMLSelectElement,
+      ),
+    ).toBe('Default');
+
+    const lateRow = screen
+      .getByText('Late Free Default')
+      .closest('tr') as HTMLElement;
+    expect(within(lateRow).getByText('8')).toBeInTheDocument();
+    expect(
+      within(lateRow).getByLabelText(/effective access: free/i),
+    ).toHaveTextContent('Free');
+    expect(
+      selectedOptionText(
+        within(lateRow).getByLabelText(
+          /access override for late free default/i,
+        ) as HTMLSelectElement,
+      ),
+    ).toBe('Default');
   });
 });

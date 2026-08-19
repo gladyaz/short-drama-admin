@@ -58,7 +58,12 @@ export function EpisodeCard({
         <LifecycleBadge state={episode.lifecycleState} />
       </div>
 
-      <EpisodeTierControl row={row} onTierChange={onTierChange} role={role} />
+      <EpisodeTierControl
+        row={row}
+        size="md"
+        onTierChange={onTierChange}
+        role={role}
+      />
 
       <EpisodeRowActions
         row={row}

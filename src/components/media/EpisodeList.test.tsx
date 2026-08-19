@@ -37,6 +37,7 @@ const PUBLISHED_EPISODE: AdminMediaDto = {
   width: null,
   height: null,
   accessTierOverride: 'free',
+  accessTier: 'free',
 };
 
 function baseProps(
@@ -79,10 +80,10 @@ describe('EpisodeList (11C-R2 responsive)', () => {
     expect(within(card).getByText('Romance')).toBeInTheDocument();
     expect(within(card).getByText(/^published$/i)).toBeInTheDocument();
     expect(
-      within(card).getByLabelText(/effective tier: free/i),
+      within(card).getByLabelText(/effective access: free/i),
     ).toBeInTheDocument();
     expect(
-      within(card).getByLabelText(/set access tier for alpha beginnings/i),
+      within(card).getByLabelText(/access override for alpha beginnings/i),
     ).toBeInTheDocument();
     expect(
       within(card).getByRole('button', { name: /^unpublish$/i }),
@@ -138,7 +139,7 @@ describe('EpisodeList (11C-R2 responsive)', () => {
     );
 
     fireEvent.change(
-      screen.getByLabelText(/set access tier for alpha beginnings/i),
+      screen.getByLabelText(/access override for alpha beginnings/i),
       { target: { value: 'premium' } },
     );
 

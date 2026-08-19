@@ -90,15 +90,23 @@ export interface AdminMediaDto {
   width: number | null;
   height: number | null;
   /**
-   * Work units 11E-3/11F-4: the DB-backed per-episode access-tier override.
-   * `null` means "no override" — the backend falls back to the
-   * `episodeNumber > FREE_EPISODE_LIMIT` derivation
-   * (`src/lib/media/free-tier.ts`'s `resolveAccessTier`) — but every row is
-   * backfilled to a non-null value in normal operation. Exposed only here,
-   * never on the public `VideoResponseDto`. Settable via the real
+   * Work units 11E-3/11F-4: the DB-backed per-episode access-tier override —
+   * the admin POLICY input, not the result. `null` means "no override: the
+   * backend's default policy decides". Exposed only here, never on the
+   * public `VideoResponseDto`. Settable via the real
    * `PATCH /admin/media/:id/access-tier`.
    */
   accessTierOverride: 'free' | 'premium' | null;
+  /**
+   * Backend checkpoint `3c72516` ("Episode Access-Tier + Category Contract
+   * Hardening"): the resolved EFFECTIVE tier — what users currently receive
+   * for this episode, computed by the backend's own authoritative
+   * `resolveAccessTier` (the same function behind the public
+   * `VideoResponseDto.accessTier`). This is the ONLY source of the effective
+   * tier in this client: the UI displays it as-is and never re-derives it
+   * from `episodeNumber` or `accessTierOverride`.
+   */
+  accessTier: 'free' | 'premium';
 }
 
 export interface PresignedUploadDto {

@@ -161,11 +161,34 @@ function bearerTokenFrom(request: Request): string | null {
 export const SERIES_ALPHA_ID = 'series-alpha';
 export const SERIES_BETA_ID = 'series-beta';
 
+/**
+ * SIMULATED BACKEND policy — this mock server's stand-in for the backend's
+ * authoritative `resolveAccessTier` (`EntitlementsService`, checkpoint
+ * `3c72516`): the effective tier is the override when set, otherwise derived
+ * from `episodeNumber` against the backend's own free-episode limit. It
+ * exists ONLY so the mock can populate/recompute `AdminMediaDto.accessTier`
+ * the way the real backend does — the UI under test never re-derives this
+ * (it displays `accessTier` as-is), and no production module may import it.
+ */
+const SIMULATED_BACKEND_FREE_EPISODE_LIMIT = 5;
+
+function resolveSimulatedAccessTier(
+  accessTierOverride: AdminMediaDto['accessTierOverride'],
+  episodeNumber: number,
+): AdminMediaDto['accessTier'] {
+  if (accessTierOverride !== null) {
+    return accessTierOverride;
+  }
+  return episodeNumber <= SIMULATED_BACKEND_FREE_EPISODE_LIMIT
+    ? 'free'
+    : 'premium';
+}
+
 function adminMediaFixture(
   overrides: Partial<AdminMediaDto> &
     Pick<AdminMediaDto, 'id' | 'lifecycleState'>,
 ): AdminMediaDto {
-  return {
+  const merged = {
     seriesId: SERIES_ALPHA_ID,
     title: 'Alpha Extra Cut',
     episodeNumber: 4,
@@ -181,8 +204,20 @@ function adminMediaFixture(
     durationSeconds: null,
     width: null,
     height: null,
-    accessTierOverride: 'free',
+    accessTierOverride: 'free' as AdminMediaDto['accessTierOverride'],
     ...overrides,
+  };
+  return {
+    ...merged,
+    // Like the real backend, `accessTier` is always the resolved effective
+    // value — an explicit `overrides.accessTier` wins only for tests that
+    // deliberately simulate a diverged/changed backend default policy.
+    accessTier:
+      overrides.accessTier ??
+      resolveSimulatedAccessTier(
+        merged.accessTierOverride,
+        merged.episodeNumber,
+      ),
   };
 }
 
@@ -621,8 +656,18 @@ export const handlers: RequestHandler[] = [
     const body = (await request.json()) as {
       tier: 'free' | 'premium' | null;
     };
+    // Like the real backend, the updated row reports BOTH the new override
+    // and the re-resolved effective `accessTier` — the client must display
+    // these returned values, never re-derive them.
     return HttpResponse.json(
-      { ...existing, accessTierOverride: body.tier },
+      {
+        ...existing,
+        accessTierOverride: body.tier,
+        accessTier: resolveSimulatedAccessTier(
+          body.tier,
+          existing.episodeNumber,
+        ),
+      },
       { status: 200 },
     );
   }),

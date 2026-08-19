@@ -15,7 +15,9 @@ describe('MediaFiltersBar collapsible toolbar (11C-R3)', () => {
 
     expect(screen.getByLabelText(/search episodes/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/filter by status/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/filter by tier/i)).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/filter by access override/i),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: /show filters/i }),
     ).not.toBeInTheDocument();
@@ -116,9 +118,9 @@ describe('MediaFiltersBar touch targets (11C-R3 fix cycle 1)', () => {
     expect(screen.getByLabelText(/filter by status/i).className).toContain(
       'min-h-11',
     );
-    expect(screen.getByLabelText(/filter by tier/i).className).toContain(
-      'min-h-11',
-    );
+    expect(
+      screen.getByLabelText(/filter by access override/i).className,
+    ).toContain('min-h-11');
     expect(screen.getByLabelText(/filter by category/i).className).toContain(
       'min-h-11',
     );

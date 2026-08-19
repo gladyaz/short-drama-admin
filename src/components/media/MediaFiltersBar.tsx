@@ -20,13 +20,20 @@ const STATUS_OPTIONS: ReadonlyArray<{
   { value: 'failed', label: 'Failed' },
 ];
 
+/**
+ * The backend's `tier` filter is an exact match on the DB-backed
+ * `accessTierOverride` — it does NOT match rows whose override is "Default"
+ * even when their effective access agrees (contract: "does NOT re-derive
+ * from `episodeNumber`"). Labeled in override terms ("Force Free", not
+ * "Free") so it can't read as filtering by what users currently receive.
+ */
 const TIER_OPTIONS: ReadonlyArray<{
   value: 'free' | 'premium' | '';
   label: string;
 }> = [
-  { value: '', label: 'All tiers' },
-  { value: 'free', label: 'Free' },
-  { value: 'premium', label: 'Premium' },
+  { value: '', label: 'All overrides' },
+  { value: 'free', label: 'Force Free' },
+  { value: 'premium', label: 'Force Premium' },
 ];
 
 interface MediaFiltersBarProps {
@@ -98,9 +105,9 @@ export function MediaFiltersBar({ filters, onChange }: MediaFiltersBarProps) {
       </label>
 
       <label className="flex flex-col gap-1.5 text-sm text-text">
-        <span className="sr-only">Filter by tier</span>
+        <span className="sr-only">Filter by access override</span>
         <select
-          aria-label="Filter by tier"
+          aria-label="Filter by access override"
           value={filters.tier}
           onChange={(event) =>
             update({ tier: event.target.value as 'free' | 'premium' | '' })

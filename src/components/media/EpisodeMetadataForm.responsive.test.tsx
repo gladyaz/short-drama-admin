@@ -23,6 +23,7 @@ const EPISODE: AdminMediaDto = {
   width: null,
   height: null,
   accessTierOverride: 'free',
+  accessTier: 'free',
 };
 
 const PHONE_WIDTH = 375;

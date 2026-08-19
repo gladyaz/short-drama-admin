@@ -151,7 +151,7 @@ MSW only inside the test suite), wired against the frozen contract in
 | `GET /admin/media`                                 | Episode/Media inventory list (`src/pages/MediaPage.tsx`), across ALL lifecycle states, with real `search`/`status`/`tier`/`category`/`seriesId` filters and pagination                                        |
 | `GET /admin/media/:id`                             | "Manage media by ID" panel lookup                                                                                                                                                                             |
 | `PATCH /admin/media/:id`                           | "Edit metadata" form (`EpisodeMetadataForm`) — surfaces `409 DUPLICATE_EPISODE_NUMBER` inline                                                                                                                 |
-| `PATCH /admin/media/:id/access-tier`               | The per-episode Free/Premium/Default control in the inventory table (`AccessTierSelect`)                                                                                                                      |
+| `PATCH /admin/media/:id/access-tier`               | The per-episode **Override** control in the inventory table (`AccessTierSelect`) — Default / Force Free / Force Premium; see "Effective access vs. override" below                                            |
 | `POST /admin/media`                                | New-episode draft creation (returns a real draft record + presigned upload URL; `sizeBytes`/`contentType` sent as of Slice 11L)                                                                               |
 | `POST /admin/media/:id/complete-upload`            | Called by `EpisodeUploadForm` once the real byte transfer finishes, to verify it server-side and advance `draft -> ready` (Slice 11L)                                                                         |
 | `POST /admin/media/:id/publish`                    | Publish action (inventory table row, "Manage media by ID" panel, and `EpisodeUploadForm` once a draft is `ready`)                                                                                             |
@@ -162,6 +162,33 @@ MSW only inside the test suite), wired against the frozen contract in
 invoked by any UI surface — session identity comes from the login/refresh
 response and `GET /admin/whoami`, and the admin dashboard now sources catalog
 data from the admin-guarded endpoints above instead of the public feed.
+
+#### Effective access vs. override
+
+`AdminMediaDto` exposes two different things, and the inventory row shows
+both, separately labelled:
+
+| Row label    | DTO field            | Meaning                                                                                                                     |
+| ------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| **Access**   | `accessTier`         | The **effective** result — what users currently receive. Resolved by the backend; displayed here verbatim.                  |
+| **Override** | `accessTierOverride` | The **admin policy input** — `null` = Default (backend policy decides), `'free'` = Force Free, `'premium'` = Force Premium. |
+
+"Default" does **not** mean Free. It means the backend's default policy
+decides, and that policy can resolve to either tier — which is exactly why
+the effective **Access** value is always shown next to it.
+
+This client performs **no** access-tier derivation of its own. The old
+`src/lib/media/free-tier.ts` mirror of the backend's
+`episodeNumber > FREE_EPISODE_LIMIT` fallback is deleted; `episodeNumber`
+never influences what tier a row displays. After a save, the dashboard
+refetches and renders the authoritative `accessTier`/`accessTierOverride` the
+backend returned rather than predicting the outcome locally
+(`src/lib/media/access-tier.ts` holds labels only, no policy).
+
+One consequence worth knowing: the `GET /admin/media` `tier` filter matches
+the stored **override** exactly and does not re-derive, so it never returns
+Default rows. The filter control is labelled in override terms ("All
+overrides" / "Force Free" / "Force Premium") to keep that honest.
 
 ### (b) Still mocked / gated (visibly marked in the UI — never faked as real)
 

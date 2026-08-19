@@ -42,6 +42,7 @@ const PUBLISHED_EPISODE: AdminMediaDto = {
   width: null,
   height: null,
   accessTierOverride: 'free',
+  accessTier: 'free',
 };
 
 function baseProps(
@@ -69,7 +70,7 @@ describe('EpisodeList role gating (11C-R5, desktop table)', () => {
       screen.getByRole('button', { name: /edit metadata/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText(/set access tier for alpha beginnings/i),
+      screen.getByLabelText(/access override for alpha beginnings/i),
     ).toBeInTheDocument();
   });
 
@@ -96,7 +97,7 @@ describe('EpisodeList role gating (11C-R5, desktop table)', () => {
       screen.getByRole('button', { name: /edit metadata/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByLabelText(/set access tier for alpha beginnings/i),
+      screen.getByLabelText(/access override for alpha beginnings/i),
     ).toBeInTheDocument();
   });
 
@@ -110,14 +111,16 @@ describe('EpisodeList role gating (11C-R5, desktop table)', () => {
       screen.queryByRole('button', { name: /edit metadata/i }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByLabelText(/set access tier for alpha beginnings/i),
+      screen.queryByLabelText(/access override for alpha beginnings/i),
     ).not.toBeInTheDocument();
   });
 
   it('the read-only effective-tier badge stays visible even for an unrecognized role (informational, not a write action)', () => {
     render(<EpisodeList {...baseProps({ role: 'viewer' })} />);
 
-    expect(screen.getByLabelText(/effective tier: free/i)).toBeInTheDocument();
+    expect(
+      screen.getByLabelText(/effective access: free/i),
+    ).toBeInTheDocument();
   });
 
   it('a null role (unauthenticated/unresolved) sees no write actions either', () => {
@@ -162,11 +165,11 @@ describe('EpisodeList role gating (11C-R5, phone card variant — proves Episode
       within(card).queryByRole('button', { name: /edit metadata/i }),
     ).not.toBeInTheDocument();
     expect(
-      within(card).queryByLabelText(/set access tier for alpha beginnings/i),
+      within(card).queryByLabelText(/access override for alpha beginnings/i),
     ).not.toBeInTheDocument();
     // Still shows the read-only badge.
     expect(
-      within(card).getByLabelText(/effective tier: free/i),
+      within(card).getByLabelText(/effective access: free/i),
     ).toBeInTheDocument();
   });
 });

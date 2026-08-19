@@ -25,6 +25,7 @@ const EPISODE: AdminMediaDto = {
   width: null,
   height: null,
   accessTierOverride: 'free',
+  accessTier: 'free',
 };
 
 /**

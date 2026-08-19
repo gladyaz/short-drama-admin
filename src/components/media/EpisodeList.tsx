@@ -118,6 +118,10 @@ export function EpisodeRowActions({
 
 interface EpisodeTierControlProps {
   row: EpisodeRowModel;
+  /** Forwarded to `AccessTierSelect` — `sm` in the table cell, `md` in the
+   * phone card, mirroring `EpisodeRowActions`'s sizing. Both sizes keep the
+   * 44px touch-target floor; only padding and type scale differ. */
+  size?: 'sm' | 'md';
   onTierChange: (
     episode: AdminMediaDto,
     tier: 'free' | 'premium' | null,
@@ -127,29 +131,62 @@ interface EpisodeTierControlProps {
 }
 
 /**
- * `TierBadge` (effective, read-only — always shown, since it's informational
- * rather than a write action) stacked over `AccessTierSelect` (the writable
- * override, gated behind `can('media:setTier', role)`, 11C-R5) — the exact
- * same pairing, wired to the exact same `onTierChange` callback, in both the
- * table and the card list.
+ * The two access-tier concepts, visibly labeled so an admin can never
+ * conflate them (and "Default" can never read as "Free"):
+ *
+ *   - "Access"   -> `TierBadge`, the backend-resolved EFFECTIVE tier
+ *     (`AdminMediaDto.accessTier`) — what users currently receive. Read-only
+ *     and always shown (informational, not a write action), including when
+ *     the override is "Default".
+ *   - "Override" -> `AccessTierSelect`, the POLICY input
+ *     (`accessTierOverride`: Default / Force Free / Force Premium), gated
+ *     behind `can('media:setTier', role)` (11C-R5).
+ *
+ * The exact same pairing, wired to the exact same `onTierChange` callback,
+ * in both the table and the card list.
+ *
+ * The two visible micro-labels are `aria-hidden` ON PURPOSE: `TierBadge` and
+ * `AccessTierSelect` already carry full accessible names ("Effective access:
+ * X" / "Access override for <title>"), so exposing the micro-labels too would
+ * make a screen reader announce each concept twice. Keep the micro-label text
+ * and those accessible names saying the same thing — the assertions in
+ * `EpisodeList.access-tier.test.tsx` fail if they ever drift apart.
  */
 export function EpisodeTierControl({
   row,
+  size = 'sm',
   onTierChange,
   role = ADMIN_ROLE,
 }: EpisodeTierControlProps) {
   const { episode, isChangingTier, effectiveTier } = row;
 
   return (
-    <div className="flex flex-col items-start gap-1">
-      <TierBadge tier={effectiveTier} />
+    <div className="flex flex-col items-start gap-2">
+      <div className="flex flex-col items-start gap-0.5">
+        <span
+          aria-hidden="true"
+          className="text-[10px] font-medium uppercase tracking-wide text-text-muted"
+        >
+          Access
+        </span>
+        <TierBadge tier={effectiveTier} />
+      </div>
       {can('media:setTier', role) ? (
-        <AccessTierSelect
-          episodeTitle={episode.title}
-          value={episode.accessTierOverride}
-          disabled={isChangingTier}
-          onChange={(tier) => onTierChange(episode, tier)}
-        />
+        <div className="flex flex-col items-start gap-0.5">
+          <span
+            aria-hidden="true"
+            className="text-[10px] font-medium uppercase tracking-wide text-text-muted"
+          >
+            Override
+          </span>
+          <AccessTierSelect
+            episodeTitle={episode.title}
+            value={episode.accessTierOverride}
+            disabled={isChangingTier}
+            size={size}
+            onChange={(tier) => onTierChange(episode, tier)}
+          />
+        </div>
       ) : null}
     </div>
   );
@@ -158,10 +195,11 @@ export function EpisodeTierControl({
 /**
  * The admin inventory list — REAL as of Slice #4 (work unit 11F-6), sourced
  * from `GET /admin/media` (ALL lifecycle states, unlike the old
- * published-only `GET /videos/feed`). Each row's lifecycle state and access
- * tier are the real `AdminMediaDto` values; the publish/unpublish action
- * offered is whichever real transition (`availableRealTransition`) is valid
- * from that row's current state, and the tier control writes the real
+ * published-only `GET /videos/feed`). Each row's lifecycle state, effective
+ * access (`accessTier`), and override (`accessTierOverride`) are the real
+ * `AdminMediaDto` values; the publish/unpublish action offered is whichever
+ * real transition (`availableRealTransition`) is valid from that row's
+ * current state, and the override control writes the real
  * `PATCH /admin/media/:id/access-tier`.
  *
  * Responsive (11C-R2): below `md`, a real `<table>` forced to
@@ -224,8 +262,12 @@ export function EpisodeList({
             <th scope="col" className="px-4 py-3 font-medium">
               Lifecycle
             </th>
+            {/* Names BOTH things the cell contains: the read-only effective
+                access badge and (for roles that may set it) the override
+                control — so an admin scanning column headers can tell this
+                column is actionable, not just informational. */}
             <th scope="col" className="px-4 py-3 font-medium">
-              Tier
+              Access / Override
             </th>
             <th scope="col" className="px-4 py-3 font-medium">
               Actions
