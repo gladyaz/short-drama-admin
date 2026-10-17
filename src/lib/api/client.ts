@@ -79,6 +79,25 @@ export async function apiFetch<T>(
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<T> {
+  return (await apiFetchWithStatus<T>(path, options)).data;
+}
+
+export interface ApiResponseWithStatus<T> {
+  /** The final response's HTTP status (after any refresh-and-retry). */
+  status: number;
+  data: T;
+}
+
+/**
+ * {@link apiFetch}, plus the HTTP status of the successful response — for the
+ * rare endpoint whose 2xx code itself carries meaning (e.g. bulk import's
+ * `POST /admin/import-batches`: `201` created vs `200` resumed). Same auth,
+ * refresh-on-401 and error behavior; `apiFetch` is implemented on top of it.
+ */
+export async function apiFetchWithStatus<T>(
+  path: string,
+  options: ApiRequestOptions = {},
+): Promise<ApiResponseWithStatus<T>> {
   const { json, body, headers, skipAuthRetry, ...rest } = options;
   const finalHeaders = new Headers(headers);
 
@@ -99,7 +118,7 @@ export async function apiFetch<T>(
   });
 
   try {
-    return await parseResponse<T>(response);
+    return { status: response.status, data: await parseResponse<T>(response) };
   } catch (error) {
     if (
       error instanceof ApiError &&
@@ -109,7 +128,7 @@ export async function apiFetch<T>(
     ) {
       const refreshed = await unauthorizedHandler();
       if (refreshed) {
-        return apiFetch<T>(path, { ...options, skipAuthRetry: true });
+        return apiFetchWithStatus<T>(path, { ...options, skipAuthRetry: true });
       }
     }
     throw error;

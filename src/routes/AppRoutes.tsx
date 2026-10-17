@@ -1,5 +1,6 @@
 import { Route, Routes } from 'react-router-dom';
 import { AppShell } from '../components/layout/AppShell';
+import BulkImportPage from '../pages/BulkImportPage';
 import DashboardPage from '../pages/DashboardPage';
 import LoginPage from '../pages/LoginPage';
 import MediaPage from '../pages/MediaPage';
@@ -31,6 +32,7 @@ export function AppRoutes() {
           <Route path="/" element={<DashboardPage />} />
           <Route path="/series" element={<SeriesPage />} />
           <Route path="/media" element={<MediaPage />} />
+          <Route path="/bulk-import" element={<BulkImportPage />} />
         </Route>
       </Route>
     </Routes>

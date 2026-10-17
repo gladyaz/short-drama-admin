@@ -156,6 +156,11 @@ MSW only inside the test suite), wired against the frozen contract in
 | `POST /admin/media/:id/complete-upload`            | Called by `EpisodeUploadForm` once the real byte transfer finishes, to verify it server-side and advance `draft -> ready` (Slice 11L)                                                                         |
 | `POST /admin/media/:id/publish`                    | Publish action (inventory table row, "Manage media by ID" panel, and `EpisodeUploadForm` once a draft is `ready`)                                                                                             |
 | `POST /admin/media/:id/unpublish`                  | Unpublish action (inventory table row + "Manage media by ID" panel)                                                                                                                                           |
+| `POST /admin/import-batches`                       | Bulk Import (`src/pages/BulkImportPage.tsx`): create (201) or resume (200) the batch for the CSV's manifest hash                                                                                              |
+| `POST /admin/import-batches/:id/series`            | Bulk Import: registers the CSV's series rows (≤ 100 per request)                                                                                                                                              |
+| `POST /admin/import-batches/:id/episodes`          | Bulk Import: registers the episode rows (≤ 100 per request), with each matched file's size                                                                                                                    |
+| `GET /admin/import-batches/:id/items`              | Bulk Import: the server's classification of every row, paged by `nextAfterRowRef`                                                                                                                             |
+| `GET /admin/import-batches/:id`                    | Typed client method (`src/lib/api/import-batches.ts`) — not invoked by UI-1                                                                                                                                   |
 
 `GET /auth/me` and `GET /videos/feed` are implemented in the typed API layer
 (`src/lib/api/auth.ts`, `src/lib/api/videos.ts`) but are not currently
@@ -177,6 +182,12 @@ succeeds. It uses the same real `XhrUploadAdapter` as the episode flow, with
 the image MIME type bound into the presigned signature. See
 [`docs/series-poster-flow.md`](docs/series-poster-flow.md) for the full flow,
 the concurrency policy, and its known limitations.
+
+Bulk Import (UI-1) is REAL for its validation stage only: it parses the CSV,
+matches video files by metadata, and registers the manifest with the import
+batch API above. It never prepares uploads, never uploads bytes and never
+completes or publishes anything — see
+[`docs/bulk-import-flow.md`](docs/bulk-import-flow.md).
 
 The byte upload transfer (`src/lib/upload/xhr-upload-adapter.ts`,
 `src/components/media/EpisodeUploadForm.tsx`) is REAL as of Slice 11L — see

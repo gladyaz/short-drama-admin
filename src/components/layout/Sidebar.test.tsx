@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { renderAtWidth } from '../../test/renderAtWidth';
 import { setViewport } from '../../test/matchMedia';
+import { NAV_ITEMS } from './nav-items';
 import { Sidebar } from './Sidebar';
 
 /**
@@ -117,17 +118,18 @@ describe('Sidebar', () => {
     );
 
     const dashboardLink = screen.getByRole('link', { name: /^dashboard$/i });
-    const mediaLink = screen.getByRole('link', {
-      name: /episodes \/ media/i,
+    // The LAST nav item, whatever it is — the trap wraps from it to the first.
+    const lastLink = screen.getByRole('link', {
+      name: NAV_ITEMS[NAV_ITEMS.length - 1]?.label,
     });
 
-    mediaLink.focus();
-    expect(mediaLink).toHaveFocus();
+    lastLink.focus();
+    expect(lastLink).toHaveFocus();
     fireEvent.keyDown(document, { key: 'Tab' });
     expect(dashboardLink).toHaveFocus();
 
     fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
-    expect(mediaLink).toHaveFocus();
+    expect(lastLink).toHaveFocus();
   });
 
   it('at md+, dialog semantics do not apply even if isOpen is true: no dialog role, no aria-modal, no backdrop, and Esc is a no-op', () => {

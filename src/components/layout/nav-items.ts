@@ -14,4 +14,6 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: 'Dashboard', end: true },
   { to: '/series', label: 'Series' },
   { to: '/media', label: 'Episodes / Media' },
+  // Content → Bulk Import (validation stage, UI-1); see `BulkImportPage`.
+  { to: '/bulk-import', label: 'Bulk Import' },
 ];
