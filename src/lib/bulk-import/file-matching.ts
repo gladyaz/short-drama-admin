@@ -185,13 +185,28 @@ function indexFiles<TFile extends LocalFileLike>(
   };
 }
 
+export interface MatchOptions {
+  /**
+   * Every series ID of the batch, when `requests` is only a subset of its
+   * rows (UI-2 re-selection matches only rows that still need a file). A
+   * folder named after ANY batch series is a series folder — so a file in
+   * series A's folder can never be handed to series B just because A no
+   * longer needs files.
+   */
+  knownSeriesIds?: Iterable<string>;
+}
+
 export function matchEpisodeFiles<TFile extends LocalFileLike>(
   requests: readonly EpisodeFileRequest[],
   selectedFiles: readonly TFile[],
+  options: MatchOptions = {},
 ): FileMatchResult<TFile> {
   const files = dedupeFiles(selectedFiles);
   const seriesIds = new Set(
-    requests.map((request) => request.seriesId.normalize('NFC')),
+    [
+      ...requests.map((request) => request.seriesId),
+      ...(options.knownSeriesIds ?? []),
+    ].map((seriesId) => seriesId.normalize('NFC')),
   );
   const index = indexFiles(files, seriesIds);
 

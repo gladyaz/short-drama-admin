@@ -1,55 +1,61 @@
-import type { RegistrationResult } from './registration';
+import type {
+  ImportBatchDto,
+  ImportEpisodeItemDto,
+  ImportSeriesItemDto,
+} from '../api/import-batches';
+import { countIngestion, type IngestionCounts } from './upload-plan';
 
 /**
- * Whether a registered batch may move on to the upload phase (UI-2).
+ * Whether a registered batch may move on to uploading.
  *
- * Mirrors the backend's own prepare-uploads preflight gates that UI-1 can
+ * Mirrors the backend's prepare-uploads preflight gates that the client can
  * observe: every declared row is registered (`registrationComplete`) and no
  * series or episode row is `invalid` (`IMPORT_BATCH_HAS_INVALID_ROWS`).
- * Warnings never block; `skipped_exists` episodes are not blockers — they
- * simply need no upload.
+ * Warnings never block; `skipped_exists` episodes are not blockers.
+ *
+ * UI-2: the per-episode counts come from the backend's DERIVED
+ * `ingestionState`, not from registration `disposition` — on a resumed batch
+ * many `will_create` rows are already processing or ready, and must not be
+ * counted as uploads still to do.
  */
+export interface ReadyGateInput {
+  batch: Pick<ImportBatchDto, 'registrationComplete'>;
+  seriesItems: readonly Pick<ImportSeriesItemDto, 'disposition' | 'issues'>[];
+  episodeItems: readonly Pick<
+    ImportEpisodeItemDto,
+    'disposition' | 'issues' | 'ingestionState'
+  >[];
+}
+
 export interface ReadyGate {
   eligible: boolean;
   registrationComplete: boolean;
   invalidSeries: number;
   invalidEpisodes: number;
-  skippedEpisodes: number;
-  /** Episodes that will become new videos once uploaded. */
-  newEpisodes: number;
+  /** Episodes by current ingestion state. */
+  ingestion: IngestionCounts;
   rowsWithWarnings: number;
 }
 
-export function computeReadyGate(result: RegistrationResult): ReadyGate {
-  const invalidSeries = result.seriesItems.filter(
+export function computeReadyGate(input: ReadyGateInput): ReadyGate {
+  const invalidSeries = input.seriesItems.filter(
     (item) => item.disposition === 'invalid',
   ).length;
-  let invalidEpisodes = 0;
-  let skippedEpisodes = 0;
-  let newEpisodes = 0;
-  for (const item of result.episodeItems) {
-    if (item.disposition === 'invalid') invalidEpisodes += 1;
-    else if (item.disposition === 'skipped_exists') skippedEpisodes += 1;
-    else newEpisodes += 1;
-  }
-  const rowsWithWarnings = [
-    ...result.seriesItems,
-    ...result.episodeItems,
-  ].filter(
+  const ingestion = countIngestion(input.episodeItems);
+  const rowsWithWarnings = [...input.seriesItems, ...input.episodeItems].filter(
     (item) =>
       item.disposition !== 'invalid' &&
       item.issues.some((issue) => issue.severity === 'warning'),
   ).length;
-  const registrationComplete = result.batch.registrationComplete;
+  const registrationComplete = input.batch.registrationComplete;
 
   return {
     eligible:
-      registrationComplete && invalidSeries === 0 && invalidEpisodes === 0,
+      registrationComplete && invalidSeries === 0 && ingestion.invalid === 0,
     registrationComplete,
     invalidSeries,
-    invalidEpisodes,
-    skippedEpisodes,
-    newEpisodes,
+    invalidEpisodes: ingestion.invalid,
+    ingestion,
     rowsWithWarnings,
   };
 }

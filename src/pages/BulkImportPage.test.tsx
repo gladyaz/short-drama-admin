@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { HttpResponse } from 'msw';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import type { RegistrationOverrides } from '../components/bulk-import/useImportRegistration';
@@ -19,6 +20,7 @@ import { ADMIN_EMAIL, ADMIN_PASSWORD } from '../test/handlers';
 import {
   createFakeImportBackend,
   forbiddenRequests,
+  outOfContractRequests,
   type FakeImportBackend,
 } from '../test/import-batch-backend';
 import { server } from '../test/server';
@@ -59,7 +61,11 @@ beforeEach(() => {
 });
 
 function renderPage(overrides: RegistrationOverrides = FAST) {
-  return render(<BulkImportPage registrationOverrides={overrides} />);
+  return render(
+    <MemoryRouter initialEntries={['/bulk-import']}>
+      <BulkImportPage registrationOverrides={overrides} />
+    </MemoryRouter>,
+  );
 }
 
 async function selectCsv(rows: readonly CsvRow[]) {
@@ -171,9 +177,14 @@ describe('BulkImportPage', () => {
     expect(await screen.findByText('Ready for upload')).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: 'Continue to upload' }),
-    ).toBeDisabled();
-    expect(screen.getByText(/Upload step coming next/)).toBeInTheDocument();
-    expect(forbiddenRequests(backend.requests)).toEqual([]);
+    ).toBeEnabled();
+    // Opening the upload step prepares nothing until "Start upload".
+    expect(
+      backend.requests.filter((request) =>
+        /prepare-uploads|\/retry$|complete-upload/.test(request.path),
+      ),
+    ).toEqual([]);
+    expect(outOfContractRequests(backend.requests)).toEqual([]);
   });
 
   it('is not ready for upload when the server finds invalid rows', async () => {
@@ -190,7 +201,12 @@ describe('BulkImportPage', () => {
     expect(
       await screen.findByText('Not ready for upload — fix the invalid rows'),
     ).toBeInTheDocument();
-    expect(statValue('Readiness', 'Invalid episodes')).toBe('1');
+    expect(
+      screen.getByText(/0 invalid series and 1 invalid episodes/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Continue to upload' }),
+    ).not.toBeInTheDocument();
   });
 
   it('announces registration progress while it runs', async () => {
@@ -257,7 +273,7 @@ describe('BulkImportPage', () => {
       await screen.findByRole('button', { name: 'Validate with server' }),
     ).toBeEnabled();
     expect(screen.queryByText(/New batch created \(/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Ready' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeDisabled();
   });
 
   it('moves focus to the new step heading on every step change', async () => {

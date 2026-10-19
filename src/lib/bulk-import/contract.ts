@@ -30,6 +30,15 @@ export const MAX_IMPORT_BATCH_NAME_LENGTH = 200;
 /** `MAX_IMPORT_ROWS_PER_REQUEST`: rows per series/episode registration request. */
 export const MAX_IMPORT_ROWS_PER_REQUEST = 100;
 
+/**
+ * `MAX_PREPARE_ROWS_PER_REQUEST`: rowRefs per `prepare-uploads` / `retry`
+ * request (both share the presign throttle of 60 requests/minute/IP).
+ */
+export const MAX_PREPARE_ROWS_PER_REQUEST = 25;
+
+/** `ALLOWED_UPLOAD_CONTENT_TYPES`: the only type an episode source PUT may carry. */
+export const ALLOWED_SOURCE_CONTENT_TYPES = ['video/mp4'] as const;
+
 /** `MAX_IMPORT_ITEMS_PAGE_SIZE`: the largest `limit` of `GET .../items`. */
 export const MAX_IMPORT_ITEMS_PAGE_SIZE = 200;
 

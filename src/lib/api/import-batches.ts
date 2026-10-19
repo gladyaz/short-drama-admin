@@ -5,10 +5,11 @@ import { apiFetch, apiFetchWithStatus } from './client';
  * `@Controller('admin/import-batches')` (Slices 2B-2..2B-4). Shapes mirror
  * `src/bulk-import/bulk-import.types.ts` and the request DTOs exactly.
  *
- * UI-1 (validation stage) uses ONLY these five routes. `prepare-uploads`,
- * `retry`, `progress` and `POST /admin/media/:id/complete-upload` mint
- * presigned URLs or advance real media and belong to the upload slice; they
- * deliberately have no client function here.
+ * UI-1 (validation stage) uses create/resume, get, series, episodes and
+ * items. UI-2 (upload stage) adds `prepare-uploads`, `progress` and `retry`
+ * below, and finishes each upload through the EXISTING
+ * `POST /admin/media/:id/complete-upload` (`completeMediaUpload`). Nothing
+ * here publishes or touches posters.
  */
 
 const HTTP_CREATED = 201;
@@ -226,6 +227,123 @@ export function registerImportEpisodes(
     `${batchPath(batchId)}/episodes`,
     { method: 'POST', json: { rows }, signal: options.signal },
   );
+}
+
+/* ------------------------------------------------------------------------- *
+ * UI-2 — upload execution (Slices 2B-5 / 2B-6). These three routes plus the
+ * EXISTING `POST /admin/media/:id/complete-upload` (`completeMediaUpload` in
+ * `./media.ts`, reused, not duplicated) are the whole upload contract.
+ * ------------------------------------------------------------------------- */
+
+/** A presigned direct-to-R2 source PUT (`ImportUploadInstructionDto`). */
+export interface ImportUploadInstructionDto {
+  url: string;
+  key: string;
+  expiresAt: string;
+  method: 'PUT';
+  /** Must be sent as the PUT's `Content-Type`; it is part of the signature. */
+  contentType: string;
+  sizeBytes: number;
+}
+
+export type PrepareUploadStatus =
+  'upload' | 'already_uploaded' | 'skipped_exists' | 'upload_url_failed';
+
+export interface PrepareUploadRowDto {
+  rowRef: number;
+  /** The import-owned draft's id; `null` for `skipped_exists`. */
+  mediaId: string | null;
+  status: PrepareUploadStatus;
+  upload: ImportUploadInstructionDto | null;
+}
+
+export interface PrepareImportUploadsResponseDto {
+  batch: ImportBatchDto;
+  /** One per distinct requested rowRef, ordered by rowRef. */
+  instructions: PrepareUploadRowDto[];
+}
+
+export interface ImportBatchProgressSummaryDto {
+  totalSeries: number;
+  /** Registered episode rows — the sum of the seven state counts below. */
+  totalEpisodes: number;
+  invalid: number;
+  skippedExists: number;
+  notPrepared: number;
+  awaitingUpload: number;
+  processing: number;
+  ready: number;
+  failed: number;
+}
+
+export interface ImportBatchProgressDto {
+  batch: ImportBatchDto;
+  summary: ImportBatchProgressSummaryDto;
+  /** Every declared row is `ready` or `skipped_exists`. NOT publication. */
+  ingestionComplete: boolean;
+}
+
+export type ImportRetryAction =
+  'none' | 'prepared' | 'upload_url_reissued' | 'transcode_retried';
+
+export interface ImportRetryRowResultDto {
+  rowRef: number;
+  mediaId: string | null;
+  before: ImportIngestionState;
+  /** Re-derived from the database after every action of the request. */
+  after: ImportIngestionState;
+  action: ImportRetryAction;
+  upload: ImportUploadInstructionDto | null;
+  /** Why the row could not be (fully) recovered; null on success or a no-op. */
+  error: { code: string; message: string } | null;
+}
+
+export interface RetryImportRowsResponseDto {
+  batch: ImportBatchDto;
+  /** One per distinct rowRef, ordered by rowRef. */
+  results: ImportRetryRowResultDto[];
+}
+
+/**
+ * `POST /admin/import-batches/:id/prepare-uploads` — 1–25 canonical episode
+ * rowRefs. Never sends a key, path, MIME type or bytes (the backend refuses
+ * any other field). Repeating it is safe: the same drafts, fresh URLs.
+ */
+export function prepareImportUploads(
+  batchId: string,
+  episodeRowRefs: readonly number[],
+  options: ImportRequestOptions = {},
+): Promise<PrepareImportUploadsResponseDto> {
+  return apiFetch<PrepareImportUploadsResponseDto>(
+    `${batchPath(batchId)}/prepare-uploads`,
+    { method: 'POST', json: { episodeRowRefs }, signal: options.signal },
+  );
+}
+
+/** `GET /admin/import-batches/:id/progress` — derived, read-only counts. */
+export function fetchImportBatchProgress(
+  batchId: string,
+  options: ImportRequestOptions = {},
+): Promise<ImportBatchProgressDto> {
+  return apiFetch<ImportBatchProgressDto>(`${batchPath(batchId)}/progress`, {
+    signal: options.signal,
+  });
+}
+
+/**
+ * `POST /admin/import-batches/:id/retry` — 1–25 rowRefs; per-row recovery
+ * through the existing primitives (prepare, URL reissue, transcode retry).
+ */
+export function retryImportRows(
+  batchId: string,
+  episodeRowRefs: readonly number[],
+  options: ImportRequestOptions = {},
+): Promise<RetryImportRowsResponseDto> {
+  return apiFetch<RetryImportRowsResponseDto>(`${batchPath(batchId)}/retry`, {
+    method: 'POST',
+    json: { episodeRowRefs },
+    signal: options.signal,
+  });
 }
 
 /** `GET /admin/import-batches/:id/items` — one rowRef-keyset page. */

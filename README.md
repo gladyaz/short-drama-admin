@@ -153,14 +153,17 @@ MSW only inside the test suite), wired against the frozen contract in
 | `PATCH /admin/media/:id`                           | "Edit metadata" form (`EpisodeMetadataForm`) — surfaces `409 DUPLICATE_EPISODE_NUMBER` inline                                                                                                                 |
 | `PATCH /admin/media/:id/access-tier`               | The per-episode Free/Premium/Default control in the inventory table (`AccessTierSelect`)                                                                                                                      |
 | `POST /admin/media`                                | New-episode draft creation (returns a real draft record + presigned upload URL; `sizeBytes`/`contentType` sent as of Slice 11L)                                                                               |
-| `POST /admin/media/:id/complete-upload`            | Called by `EpisodeUploadForm` once the real byte transfer finishes, to verify it server-side and advance `draft -> ready` (Slice 11L)                                                                         |
+| `POST /admin/media/:id/complete-upload`            | Called by `EpisodeUploadForm` once the real byte transfer finishes, to verify it server-side and advance `draft -> ready` (Slice 11L); reused unchanged by Bulk Import after each bulk PUT                    |
 | `POST /admin/media/:id/publish`                    | Publish action (inventory table row, "Manage media by ID" panel, and `EpisodeUploadForm` once a draft is `ready`)                                                                                             |
 | `POST /admin/media/:id/unpublish`                  | Unpublish action (inventory table row + "Manage media by ID" panel)                                                                                                                                           |
 | `POST /admin/import-batches`                       | Bulk Import (`src/pages/BulkImportPage.tsx`): create (201) or resume (200) the batch for the CSV's manifest hash                                                                                              |
 | `POST /admin/import-batches/:id/series`            | Bulk Import: registers the CSV's series rows (≤ 100 per request)                                                                                                                                              |
 | `POST /admin/import-batches/:id/episodes`          | Bulk Import: registers the episode rows (≤ 100 per request), with each matched file's size                                                                                                                    |
 | `GET /admin/import-batches/:id/items`              | Bulk Import: the server's classification of every row, paged by `nextAfterRowRef`                                                                                                                             |
-| `GET /admin/import-batches/:id`                    | Typed client method (`src/lib/api/import-batches.ts`) — not invoked by UI-1                                                                                                                                   |
+| `GET /admin/import-batches/:id`                    | Bulk Import: reloads a batch from the `?batch=<id>` URL after a page refresh                                                                                                                                  |
+| `POST /admin/import-batches/:id/prepare-uploads`   | Bulk Import upload: just-in-time drafts + presigned PUT URLs (≤ 6 rows at a time)                                                                                                                             |
+| `GET /admin/import-batches/:id/progress`           | Bulk Import upload: polled batch summary (ingestion states, `ingestionComplete`)                                                                                                                              |
+| `POST /admin/import-batches/:id/retry`             | Bulk Import upload: per-row recovery (fresh URL, prepare, transcode retry)                                                                                                                                    |
 
 `GET /auth/me` and `GET /videos/feed` are implemented in the typed API layer
 (`src/lib/api/auth.ts`, `src/lib/api/videos.ts`) but are not currently
@@ -183,11 +186,13 @@ the image MIME type bound into the presigned signature. See
 [`docs/series-poster-flow.md`](docs/series-poster-flow.md) for the full flow,
 the concurrency policy, and its known limitations.
 
-Bulk Import (UI-1) is REAL for its validation stage only: it parses the CSV,
-matches video files by metadata, and registers the manifest with the import
-batch API above. It never prepares uploads, never uploads bytes and never
-completes or publishes anything — see
-[`docs/bulk-import-flow.md`](docs/bulk-import-flow.md).
+Bulk Import is REAL end to end for ingestion: it parses the CSV, matches
+video files by metadata, registers the manifest (UI-1), then uploads each
+episode with just-in-time `prepare-uploads`, a direct browser → R2 PUT
+through the same `XhrUploadAdapter`, and the existing `complete-upload`,
+with progress polling, retry, pause/resume and resume-after-reload via
+`?batch=<id>` (UI-2). It never publishes anything and never uploads posters
+— see [`docs/bulk-import-flow.md`](docs/bulk-import-flow.md).
 
 The byte upload transfer (`src/lib/upload/xhr-upload-adapter.ts`,
 `src/components/media/EpisodeUploadForm.tsx`) is REAL as of Slice 11L — see

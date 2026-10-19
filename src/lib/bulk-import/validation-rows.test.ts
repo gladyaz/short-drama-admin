@@ -225,6 +225,7 @@ describe('computeReadyGate', () => {
       result([
         episodeItem(0, {
           disposition: 'skipped_exists',
+          ingestionState: 'skipped_exists',
           issues: [
             {
               code: 'EPISODE_TITLE_MISMATCH',
@@ -237,21 +238,63 @@ describe('computeReadyGate', () => {
       ]),
     );
 
-    expect(gate).toEqual({
-      eligible: true,
-      registrationComplete: true,
-      invalidSeries: 0,
-      invalidEpisodes: 0,
-      skippedEpisodes: 1,
-      newEpisodes: 1,
-      rowsWithWarnings: 1,
-    });
+    expect(gate).toEqual(
+      expect.objectContaining({
+        eligible: true,
+        registrationComplete: true,
+        invalidSeries: 0,
+        invalidEpisodes: 0,
+        rowsWithWarnings: 1,
+      }),
+    );
+    expect(gate.ingestion).toEqual(
+      expect.objectContaining({ skipped: 1, notPrepared: 1, needsUpload: 1 }),
+    );
+  });
+
+  it('counts a resumed batch by ingestion state, not by disposition', () => {
+    // Every row registered as will_create, but most are already done.
+    const gate = computeReadyGate(
+      result([
+        episodeItem(0, { ingestionState: 'ready' }),
+        episodeItem(1, { ingestionState: 'processing' }),
+        episodeItem(2, { ingestionState: 'failed' }),
+        episodeItem(3, { ingestionState: 'awaiting_upload' }),
+      ]),
+    );
+
+    expect(gate.ingestion).toEqual(
+      expect.objectContaining({
+        ready: 1,
+        processing: 1,
+        failed: 1,
+        awaitingUpload: 1,
+        needsUpload: 1,
+      }),
+    );
+  });
+
+  it('reports zero uploads to do when every row is ready or skipped', () => {
+    const gate = computeReadyGate(
+      result([
+        episodeItem(0, { ingestionState: 'ready' }),
+        episodeItem(1, {
+          disposition: 'skipped_exists',
+          ingestionState: 'skipped_exists',
+        }),
+      ]),
+    );
+
+    expect(gate.ingestion.needsUpload).toBe(0);
   });
 
   it('is not eligible with any invalid row', () => {
     expect(
-      computeReadyGate(result([episodeItem(0, { disposition: 'invalid' })]))
-        .eligible,
+      computeReadyGate(
+        result([
+          episodeItem(0, { disposition: 'invalid', ingestionState: 'invalid' }),
+        ]),
+      ).eligible,
     ).toBe(false);
     expect(
       computeReadyGate(

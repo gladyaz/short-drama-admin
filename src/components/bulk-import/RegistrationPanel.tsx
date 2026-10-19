@@ -14,6 +14,8 @@ interface RegistrationPanelProps {
   onBatchNameChange: (name: string) => void;
   onValidate: () => void;
   onContinue: () => void;
+  /** An upload run is in progress: re-validating must not replace its batch. */
+  isLocked?: boolean;
 }
 
 /**
@@ -29,6 +31,7 @@ export function RegistrationPanel({
   onBatchNameChange,
   onValidate,
   onContinue,
+  isLocked = false,
 }: RegistrationPanelProps) {
   const nameId = useId();
   const isRunning = state.status === 'running';
@@ -46,18 +49,25 @@ export function RegistrationPanel({
             value={batchName}
             maxLength={MAX_IMPORT_BATCH_NAME_LENGTH}
             onChange={(event) => onBatchNameChange(event.target.value)}
-            disabled={isRunning}
+            disabled={isRunning || isLocked}
             placeholder="e.g. October drop"
             className="min-h-11 rounded-md border border-border bg-background px-3 text-sm text-text placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           />
         </div>
         <ActionButton
           state={state}
-          canValidate={canValidate}
+          canValidate={canValidate && !isLocked}
           onValidate={onValidate}
           onContinue={onContinue}
         />
       </div>
+
+      {isLocked && state.status !== 'done' ? (
+        <p className="text-sm text-text-secondary">
+          Uploads for this batch are in progress (or paused). Validation is
+          unavailable until they finish.
+        </p>
+      ) : null}
 
       {!canValidate ? (
         <p className="text-sm text-warning">
@@ -110,7 +120,10 @@ function ActionButton({
   }
   if (state.status === 'failed') {
     return (
-      <Button onClick={onValidate} disabled={!state.error.retryable}>
+      <Button
+        onClick={onValidate}
+        disabled={!canValidate || !state.error.retryable}
+      >
         Retry validation
       </Button>
     );

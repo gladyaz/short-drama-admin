@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ImportStepper } from '../components/bulk-import/ImportStepper';
 import {
   MetadataStep,
   type LoadedCsv,
 } from '../components/bulk-import/MetadataStep';
 import { MediaStep } from '../components/bulk-import/MediaStep';
-import { ReadyStep } from '../components/bulk-import/ReadyStep';
 import {
   useImportRegistration,
   type RegistrationOverrides,
 } from '../components/bulk-import/useImportRegistration';
+import {
+  UploadStep,
+  type UploadStepOverrides,
+} from '../components/bulk-import/UploadStep';
 import { ValidationStep } from '../components/bulk-import/ValidationStep';
 import type { WizardStep } from '../components/bulk-import/wizard-steps';
 import { buildLocalImportModel } from '../lib/bulk-import/build-manifest';
@@ -18,11 +22,13 @@ import {
   type ParsedManifestCsv,
 } from '../lib/bulk-import/csv-manifest';
 import { dedupeFiles } from '../lib/bulk-import/file-matching';
-import { computeReadyGate } from '../lib/bulk-import/ready-gate';
+import { fileMapFromLocalModel } from '../lib/bulk-import/upload-plan';
 import {
   buildValidationRows,
   toServerClassification,
 } from '../lib/bulk-import/validation-rows';
+
+const EMPTY_FILES: ReadonlyMap<number, File> = new Map();
 
 /** Metadata only — a CSV this large is not a manifest the backend accepts. */
 export const MAX_CSV_BYTES = 50 * 1024 * 1024;
@@ -32,9 +38,14 @@ interface CsvState {
   parsed: ParsedManifestCsv;
 }
 
+/** The URL query parameter that makes an import resumable after a reload. */
+export const BATCH_QUERY_PARAM = 'batch';
+
 interface BulkImportPageProps {
   /** Test seam for the registration run (API, pacing, retry clock). */
   registrationOverrides?: RegistrationOverrides;
+  /** Test seam for the upload stage (transport, API, pacing, polling). */
+  uploadOverrides?: UploadStepOverrides;
 }
 
 /** Reads the CSV as UTF-8 text (FileReader: works in every browser and jsdom). */
@@ -48,24 +59,40 @@ function readFileText(file: File): Promise<string> {
 }
 
 /**
- * Content → Bulk Import (UI-1: validation stage).
+ * Content → Bulk Import.
  *
  * 1. Metadata — CSV template and CSV selection, parsed locally.
  * 2. Media — video files / folders, matched by metadata only.
  * 3. Validation — local checks, then the server registers and classifies
  *    the manifest (create/resume batch, series, episodes, items).
- * 4. Ready — the upload gate. Uploading is the next slice: nothing here
- *    prepares uploads or sends video bytes.
+ * 4. Upload (UI-2) — the Ready gate, then prepare → direct R2 PUT →
+ *    complete-upload, with progress, retry and resume. Never publishes.
  *
- * State lives in this component (survives re-renders, not reloads). Nothing
- * is persisted locally — `File` handles cannot be — and the durable resume
- * key is the backend batch identity: the same CSV + files give the same
- * manifest hash, which the server resumes instead of duplicating.
+ * Wizard state lives in this component. The only thing that survives a
+ * reload is the batch id in the URL (`?batch=<id>`): reopening it shows the
+ * server's state for that batch and asks for the local files again (File
+ * handles cannot be persisted). No manifest, URL, token or file data is
+ * stored in the browser.
  */
 export default function BulkImportPage({
   registrationOverrides,
+  uploadOverrides,
 }: BulkImportPageProps) {
-  const [step, setStep] = useState<WizardStep>('metadata');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlBatchId = searchParams.get(BATCH_QUERY_PARAM);
+  const [step, setStep] = useState<WizardStep>(() =>
+    urlBatchId ? 'upload' : 'metadata',
+  );
+  // An upload run is in progress (running or paused): the manifest inputs
+  // lock so the run, its files and its URL are never torn down underneath.
+  const [uploadBusy, setUploadBusy] = useState(false);
+  // The upload step mounts when first opened (not when registration ends,
+  // so it never polls while the operator is still reviewing validation),
+  // then stays mounted so stepping back never interrupts uploads.
+  const [uploadOpened, setUploadOpened] = useState(step === 'upload');
+  useEffect(() => {
+    if (step === 'upload') setUploadOpened(true);
+  }, [step]);
   const [csv, setCsv] = useState<CsvState | null>(null);
   const [csvReadError, setCsvReadError] = useState<string | null>(null);
   const [isReadingCsv, setIsReadingCsv] = useState(false);
@@ -77,7 +104,7 @@ export default function BulkImportPage({
   const regState = registration.state;
   // A pending CSV read also locks the wizard: when it lands it replaces the
   // manifest, which would silently abort a run started meanwhile.
-  const isLocked = regState.status === 'running' || isReadingCsv;
+  const isLocked = regState.status === 'running' || isReadingCsv || uploadBusy;
   const stepContainerRef = useRef<HTMLDivElement>(null);
   const previousStepRef = useRef<WizardStep>(step);
 
@@ -102,16 +129,41 @@ export default function BulkImportPage({
     () => (model ? buildValidationRows(model, server) : []),
     [model, server],
   );
-  const gate = useMemo(
-    () => (result ? computeReadyGate(result) : null),
-    [result],
+  const resultBatchId = result?.batch.id ?? null;
+  const localFiles = useMemo(
+    () => (model ? fileMapFromLocalModel(model) : new Map<number, File>()),
+    [model],
   );
+
+  // A registered batch becomes the durable workflow id: put it in the URL
+  // so a reload can resume it (server state only; files must be re-picked).
+  useEffect(() => {
+    if (resultBatchId && resultBatchId !== urlBatchId) {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.set(BATCH_QUERY_PARAM, resultBatchId);
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [resultBatchId, urlBatchId, setSearchParams]);
 
   /** Any change to the manifest's inputs invalidates the server result. */
   const manifestChanged = useCallback(() => {
     resetRegistration();
-    setStep((current) => (current === 'ready' ? 'validation' : current));
-  }, [resetRegistration]);
+    setUploadOpened(false);
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        next.delete(BATCH_QUERY_PARAM);
+        return next;
+      },
+      { replace: true },
+    );
+    setStep((current) => (current === 'upload' ? 'validation' : current));
+  }, [resetRegistration, setSearchParams]);
 
   const handleSelectCsv = async (file: File) => {
     readTokenRef.current += 1;
@@ -170,16 +222,17 @@ export default function BulkImportPage({
     reachable.add('media');
     reachable.add('validation');
   }
-  if (result) reachable.add('ready');
+  const uploadBatchId = resultBatchId ?? urlBatchId;
+  if (uploadBatchId) reachable.add('upload');
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-2">
         <h1 className="text-2xl font-bold text-text">Bulk Import</h1>
         <p className="max-w-3xl text-sm text-text-secondary">
-          Register many series and episodes at once from one CSV and a selection
-          of video files. This step validates and registers the import only;
-          uploading comes next.
+          Import many series and episodes at once from one CSV and a selection
+          of video files: validate, then upload straight to storage. Episodes
+          are processed on the server and are never published automatically.
         </p>
       </div>
 
@@ -219,16 +272,26 @@ export default function BulkImportPage({
             onBatchNameChange={setBatchName}
             onValidate={handleValidate}
             onBack={() => setStep('media')}
-            onContinue={() => setStep('ready')}
+            onContinue={() => setStep('upload')}
+            isLocked={isLocked}
           />
         ) : null}
 
-        {step === 'ready' && result && gate ? (
-          <ReadyStep
-            batch={result.batch}
-            gate={gate}
-            onBack={() => setStep('validation')}
-          />
+        {/* Mounted in the same commit the step opens (so the focus effect
+            finds its heading), then kept mounted while uploads may run. */}
+        {uploadBatchId && (uploadOpened || step === 'upload') ? (
+          // Stays mounted (hidden) on other steps, so looking back at the
+          // validation table never interrupts running uploads.
+          <div hidden={step !== 'upload'}>
+            <UploadStep
+              key={uploadBatchId}
+              batchId={uploadBatchId}
+              initial={result}
+              initialFiles={result ? localFiles : EMPTY_FILES}
+              onBusyChange={setUploadBusy}
+              overrides={uploadOverrides}
+            />
+          </div>
         ) : null}
       </div>
     </div>

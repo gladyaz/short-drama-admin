@@ -20,6 +20,8 @@ interface ValidationStepProps {
   onValidate: () => void;
   onBack: () => void;
   onContinue: () => void;
+  /** An upload run is in progress (validation must not replace its batch). */
+  isLocked?: boolean;
 }
 
 /**
@@ -36,6 +38,7 @@ export function ValidationStep({
   onValidate,
   onBack,
   onContinue,
+  isLocked = false,
 }: ValidationStepProps) {
   const headingId = useId();
   const counts = useMemo(() => countRowStatuses(rows), [rows]);
@@ -98,6 +101,7 @@ export function ValidationStep({
         onBatchNameChange={onBatchNameChange}
         onValidate={onValidate}
         onContinue={onContinue}
+        isLocked={isLocked}
       />
 
       <ValidationTable rows={rows} />

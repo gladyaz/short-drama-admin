@@ -2,6 +2,10 @@ import { useEffect, useId, useRef, type ChangeEvent } from 'react';
 import type { LocalImportSummary } from '../../lib/bulk-import/build-manifest';
 import type { FileMatchStats } from '../../lib/bulk-import/file-matching';
 import { Button } from '../ui/Button';
+import {
+  FILE_INPUT_CLASSES,
+  supportsFolderSelection,
+} from './folder-selection';
 import { StatCards } from './StatCards';
 
 interface MediaStepProps {
@@ -14,17 +18,6 @@ interface MediaStepProps {
   onBack: () => void;
   onNext: () => void;
 }
-
-/** Whether this browser supports picking a whole folder (`webkitdirectory`). */
-function supportsFolderSelection(): boolean {
-  return (
-    typeof HTMLInputElement !== 'undefined' &&
-    'webkitdirectory' in HTMLInputElement.prototype
-  );
-}
-
-const FILE_INPUT_CLASSES =
-  'min-h-11 text-sm text-text file:mr-3 file:min-h-9 file:rounded-md file:border file:border-border file:bg-background file:px-4 file:py-2 file:text-sm file:font-medium file:text-text hover:file:bg-surface-muted';
 
 /**
  * Step 2: pick the episode videos — many files and/or whole folders. Only

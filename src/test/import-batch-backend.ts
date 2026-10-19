@@ -1,5 +1,6 @@
 import { http, HttpResponse } from 'msw';
 import type { RequestHandler } from 'msw';
+import { ApiError } from '../lib/api/errors';
 import type {
   ImportBatchDto,
   ImportEpisodeItemDto,
@@ -8,6 +9,7 @@ import type {
   ImportSeriesRowInput,
   RowIssueDto,
 } from '../lib/api/import-batches';
+import { FAKE_STORAGE_ORIGIN, FakeIngestion } from './fake-ingestion';
 
 /**
  * An in-memory stand-in for the backend's `admin/import-batches` routes
@@ -39,6 +41,8 @@ interface StoredBatch {
   dto: ImportBatchDto;
   series: Map<number, ImportSeriesRowInput>;
   episodes: Map<number, ImportEpisodeRowInput>;
+  /** UI-2: the upload stage, created on the batch's first upload call. */
+  ingestion?: FakeIngestion;
 }
 
 export type FailureInjector = (request: RecordedRequest) => Response | null;
@@ -51,6 +55,8 @@ export interface FakeImportBackend {
   /** In-flight request high-water mark for one route fragment. */
   maxInFlight(fragment: string): number;
   batches(): StoredBatch[];
+  /** The batch's upload-stage model (created on demand). */
+  ingestionOf(batchId: string): FakeIngestion;
 }
 
 const BASE = '*/admin/import-batches';
@@ -89,7 +95,11 @@ export function createFakeImportBackend(
 
   const record = async (request: Request): Promise<RecordedRequest> => {
     const url = new URL(request.url);
-    const text = request.method === 'GET' ? '' : await request.clone().text();
+    // Only JSON API bodies are recorded; a storage PUT carries video bytes.
+    const isJson = (request.headers.get('content-type') ?? '').includes(
+      'application/json',
+    );
+    const text = isJson ? await request.clone().text() : '';
     const entry: RecordedRequest = {
       method: request.method,
       path: `${url.pathname}${url.search}`,
@@ -226,15 +236,127 @@ export function createFakeImportBackend(
         sourceFilename: row.sourceFilename,
         sourceSizeBytes: row.sourceSizeBytes ?? null,
         declaredSizeBytes: row.declaredSizeBytes ?? null,
-        mediaId: null,
+        mediaId: batch.ingestion?.item(row.rowRef)?.mediaId ?? null,
         disposition,
         issues,
         ingestionState:
-          disposition === 'will_create' ? 'not_prepared' : disposition,
+          batch.ingestion?.item(row.rowRef)?.ingestionState ??
+          (disposition === 'will_create' ? 'not_prepared' : disposition),
         createdAt: CREATED_AT,
         updatedAt: CREATED_AT,
       };
     });
+  };
+
+  /** The upload stage of a registered batch, seeded from its classification. */
+  const ingestionOf = (batch: StoredBatch): FakeIngestion => {
+    if (!batch.ingestion) {
+      batch.ingestion = new FakeIngestion(
+        episodeItems(batch).map((item) => ({
+          rowRef: item.rowRef,
+          sizeBytes: item.sourceSizeBytes ?? 0,
+          state: item.ingestionState,
+          seriesId: item.seriesId,
+          episodeNumber: item.episodeNumber,
+          sourceFilename: item.sourceFilename,
+        })),
+      );
+    }
+    return batch.ingestion;
+  };
+
+  const fromModel = (run: () => unknown): Response => {
+    try {
+      return HttpResponse.json(run() as Record<string, unknown>);
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        return error(caught.status, caught.code, caught.message);
+      }
+      throw caught;
+    }
+  };
+
+  const uploadRoute = async (
+    request: Request,
+    batchId: string,
+    route: 'prepare' | 'retry',
+  ): Promise<Response> => {
+    const entry = await record(request);
+    const injected = failure?.(entry);
+    if (injected) return injected;
+    const batch = byId.get(batchId);
+    if (!batch) return error(404, 'IMPORT_BATCH_NOT_FOUND', 'not found');
+    const rowRefs = (entry.body as { episodeRowRefs: number[] }).episodeRowRefs;
+    const ingestion = ingestionOf(batch);
+    return fromModel(() =>
+      route === 'prepare'
+        ? { batch: batch.dto, instructions: ingestion.prepare(rowRefs) }
+        : { batch: batch.dto, results: ingestion.retry(rowRefs) },
+    );
+  };
+
+  const progressRoute = async (
+    request: Request,
+    batchId: string,
+  ): Promise<Response> => {
+    const entry = await record(request);
+    const injected = failure?.(entry);
+    if (injected) return injected;
+    const batch = byId.get(batchId);
+    if (!batch) return error(404, 'IMPORT_BATCH_NOT_FOUND', 'not found');
+    const items = episodeItems(batch);
+    const count = (state: string) =>
+      items.filter((item) => item.ingestionState === state).length;
+    const summary = {
+      totalSeries: batch.series.size,
+      totalEpisodes: items.length,
+      invalid: count('invalid'),
+      skippedExists: count('skipped_exists'),
+      notPrepared: count('not_prepared'),
+      awaitingUpload: count('awaiting_upload'),
+      processing: count('processing'),
+      ready: count('ready'),
+      failed: count('failed'),
+    };
+    return HttpResponse.json({
+      batch: batch.dto,
+      summary,
+      ingestionComplete:
+        batch.dto.registrationComplete &&
+        items.length === batch.dto.episodeCount &&
+        summary.ready + summary.skippedExists === items.length,
+    });
+  };
+
+  const completeRoute = async (
+    request: Request,
+    mediaId: string,
+  ): Promise<Response> => {
+    const entry = await record(request);
+    const injected = failure?.(entry);
+    if (injected) return injected;
+    const owner = [...byId.values()].find((batch) =>
+      [...(batch.ingestion?.rows.values() ?? [])].some(
+        (row) => row.mediaId === mediaId,
+      ),
+    );
+    if (!owner?.ingestion) return error(404, 'VIDEO_NOT_FOUND', 'not found');
+    const ingestion = owner.ingestion;
+    return fromModel(() => {
+      ingestion.complete(mediaId);
+      return { id: mediaId, lifecycleState: 'ready' };
+    });
+  };
+
+  const storagePut = async (
+    request: Request,
+    mediaId: string,
+  ): Promise<Response> => {
+    const entry = await record(request);
+    const injected = failure?.(entry);
+    if (injected) return injected;
+    for (const batch of byId.values()) batch.ingestion?.storage.add(mediaId);
+    return new HttpResponse(null, { status: 200 });
   };
 
   const registerRows = <TRow extends { rowRef: number }>(
@@ -375,7 +497,7 @@ export function createFakeImportBackend(
 
   const forbidden = async ({ request }: { request: Request }) => {
     await record(request);
-    return error(599, 'UNEXPECTED_IN_UI1', 'route not allowed in UI-1');
+    return error(599, 'UNEXPECTED_ROUTE', 'route not allowed for bulk import');
   };
 
   const handlers: RequestHandler[] = [
@@ -391,6 +513,21 @@ export function createFakeImportBackend(
     http.get(`${BASE}/:id/items`, ({ request, params }) =>
       listItems(request, String(params.id)),
     ),
+    http.post(`${BASE}/:id/prepare-uploads`, ({ request, params }) =>
+      uploadRoute(request, String(params.id), 'prepare'),
+    ),
+    http.post(`${BASE}/:id/retry`, ({ request, params }) =>
+      uploadRoute(request, String(params.id), 'retry'),
+    ),
+    http.get(`${BASE}/:id/progress`, ({ request, params }) =>
+      progressRoute(request, String(params.id)),
+    ),
+    http.post('*/admin/media/:mediaId/complete-upload', ({ request, params }) =>
+      completeRoute(request, String(params.mediaId)),
+    ),
+    http.put(`${FAKE_STORAGE_ORIGIN}/put/:mediaId`, ({ request, params }) =>
+      storagePut(request, String(params.mediaId)),
+    ),
     http.get(`${BASE}/:id`, async ({ request, params }) => {
       await record(request);
       const batch = byId.get(String(params.id));
@@ -398,8 +535,9 @@ export function createFakeImportBackend(
         ? HttpResponse.json({ batch: batch.dto })
         : error(404, 'IMPORT_BATCH_NOT_FOUND', 'not found');
     }),
-    // Anything else under the import API or the media API, and any PUT
-    // anywhere, is a contract violation for UI-1: recorded and refused.
+    // Anything else under the import API or the media API (publish, cover,
+    // thumbnail, …), and any other PUT, is a contract violation: recorded
+    // and refused.
     http.all(`${BASE}/*`, forbidden),
     http.all('*/admin/media/*', forbidden),
     http.put('*', forbidden),
@@ -413,10 +551,15 @@ export function createFakeImportBackend(
     },
     maxInFlight: (fragment) => highWater.get(fragment) ?? 0,
     batches: () => [...byId.values()],
+    ingestionOf: (batchId) => {
+      const batch = byId.get(batchId);
+      if (!batch) throw new Error(`no batch ${batchId}`);
+      return ingestionOf(batch);
+    },
   };
 }
 
-/** Requests UI-1 must never make. */
+/** Requests the VALIDATION stage (UI-1) must never make. */
 export function forbiddenRequests(
   requests: readonly RecordedRequest[],
 ): RecordedRequest[] {
@@ -427,4 +570,26 @@ export function forbiddenRequests(
         request.path,
       ),
   );
+}
+
+/**
+ * Requests NO bulk-import stage may make: publishing, posters/covers,
+ * thumbnails, or any media/import route outside the upload contract.
+ */
+export function outOfContractRequests(
+  requests: readonly RecordedRequest[],
+): RecordedRequest[] {
+  return requests.filter((request) => {
+    const path = request.path;
+    if (request.method === 'PUT') return !path.startsWith('/put/');
+    if (path.startsWith('/admin/media/')) {
+      return !/^\/admin\/media\/[^/]+\/complete-upload$/.test(path);
+    }
+    if (path.startsWith('/admin/import-batches')) {
+      return !/^\/admin\/import-batches(\/[^/]+(\/(series|episodes|prepare-uploads|retry|progress|items\?.*))?)?$/.test(
+        path,
+      );
+    }
+    return false;
+  });
 }
